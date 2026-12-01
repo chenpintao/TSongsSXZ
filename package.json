@@ -1,0 +1,19 @@
+{
+  "name": "tsongssxz",
+  "version": "1.0.0",
+  "private": true,
+  "description": "校园点歌平台 TSongsSXZ - 点歌端/管理端/加权抽歌 MVP",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test",
+    "build:page": "node scripts/build-page.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
