@@ -5,7 +5,7 @@ const fs = require('node:fs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
-const WEB_DIR = path.join(ROOT, 'web');
+const WEB_DIR = path.join(ROOT, 'views');
 const DB_PATH = process.env.TSONGS_DB || path.join(DATA_DIR, 'tsongs.db');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });

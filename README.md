@@ -32,6 +32,14 @@ DEV_MODE=1 npm start
 
 ## 环境变量
 
+### 双击 HTML 使用
+
+Windows 下先双击项目根目录的 `start.bat` 启动后端；如果要用普通浏览器测试点歌，双击 `start-dev.bat`（启用模拟身份，仅用于本地测试）。建议安装 Node.js 24 LTS，缺少项目依赖时脚本会自动安装。使用期间保持启动窗口打开，按 `Ctrl+C` 停止服务。
+
+先启动后端，再双击 `web/song.html`（点歌端）或 `web/admin.html`（管理端），不必输入网址。两个文件都只是入口，完整 HTML 和内嵌 CSS 由服务器提供。点歌入口拉取并校验页面后在当前窗口加载，管理入口直接跳转到服务端页面。普通浏览器打开点歌端需要启用开发模式。
+
+入口固定使用 `http://127.0.0.1:3000`，因此后端必须在打开文件的同一台设备上运行。
+
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `PORT` | `3000` | 服务端口 |
@@ -44,15 +52,26 @@ DEV_MODE=1 npm start
 | `VERIFY_IDENTITY` | `1` | 为 `0` 时跳过平板身份签名校验（仅调试） |
 | `TSONGS_DB` | `data/tsongs.db` | SQLite 文件路径 |
 
+## 在线音乐源
+
+音乐源适配器内置于 TSongsSXZ，不依赖 NovaCore 或 Python。直接运行 `start.bat` 或 `start-dev.bat` 即可。在线音乐仍需联网，部分下载依赖第三方接口；JOOX 需自行设置 `JOOX_TOKEN`。如需使用已有的兼容代理，可选配：
+
+```powershell
+$env:MUSIC_API_BASE_URL = 'http://127.0.0.1:8000/__nova__/api/music'
+.\start-dev.bat
+```
+
+在管理端的配置里选择网易云、QQ 音乐、酷我、酷狗或 JOOX 并保存。不接上游时请选择「模拟曲库」。点歌提交时检查音频能否下载，管理端导出 ZIP 时按歌曲原来源取音频；失败曲目列在 `download-errors.txt`。没有加入试听或歌词功能。
+
 ## 构建点歌端可信哈希
 
-点歌端内置 `TRUSTED_HASHES`，只接受哈希在可信列表中的热更新页面。修改 `web/song.html` 后执行：
+点歌端只接受通过可信哈希校验的页面。修改服务端模板 `views/song.html` 后执行：
 
 ```bash
 npm run build:page
 ```
 
-脚本会计算规范化 HTML 的 SHA-256，写入 `TRUSTED_HASHES`，并更新数据库中的活动页面。
+脚本会计算规范化 HTML 的 SHA-256，写入 `TRUSTED_HASHES`，更新数据库中的活动页面，并刷新 `web/song.html` 的入口校验值。已经发出的点歌入口文件需要同步替换。
 
 规范化规则：将 `const TRUSTED_HASHES = {...};` 替换为空对象后再计算哈希，避免自引用。
 

@@ -43,7 +43,9 @@ function validateQuery(query) {
   return { ok: true, q };
 }
 
-function search(query) {
+const remote = require('./music-source');
+
+async function search(query) {
   const v = validateQuery(query);
   if (!v.ok) return { ok: false, error: v.error };
   const cfg = getConfig();
@@ -51,36 +53,45 @@ function search(query) {
   const cached = cacheGet(key);
   if (cached) return { ok: true, items: cached, cached: true };
 
-  if (cfg.musicPlatform !== 'mock') {
-    // 真实平台适配器接入点：此处应带上管理端配置的 cookie 调用上游 API。
-    // MVP 阶段统一使用内置 mock 曲库，避免上游限流导致点歌失败。
-    return { ok: false, error: `音乐平台 ${cfg.musicPlatform} 适配器尚未配置，当前请使用 mock 平台` };
+  let items;
+  try {
+    if (cfg.musicPlatform === 'mock') items = searchMock(v.q);
+    else if (!remote.sources.includes(cfg.musicPlatform)) {
+      return { ok: false, status: 503, error: '音乐源未配置，请联系管理员' };
+    } else items = await remote.search(cfg.musicPlatform, v.q);
+  } catch {
+    return { ok: false, status: 502, error: '音乐源暂不可用，请稍后再试' };
   }
-
-  const items = searchMock(v.q);
   cacheSet(key, items, 5 * 60 * 1000);
   return { ok: true, items, cached: false };
 }
 
-function testDownload(song) {
-  if (!song || !song.id) return { ok: false, error: '歌曲信息缺失' };
-  const cfg = getConfig();
-  if (cfg.musicPlatform !== 'mock') return { ok: false, error: '当前平台下载适配器未配置' };
-  if (String(song.id).includes('BAD')) return { ok: false, error: '下载测试失败，请更换歌曲' };
-  return {
-    ok: true,
-    filename: `${String(song.singer).replace(/[\\/:*?"<>|]/g, '_')} - ${String(song.name).replace(/[\\/:*?"<>|]/g, '_')}.mp3`,
-    sizeBytes: 1024 * 512 + (String(song.id).length * 137),
-  };
+async function testDownload(song) {
+  if (song?.platform && song.platform !== getConfig().musicPlatform) {
+    return { ok: false, error: '音乐源已切换，请重新搜索' };
+  }
+  return downloadBuffer({ ...song, platform: song?.platform || getConfig().musicPlatform });
 }
 
-function downloadBuffer(song) {
-  const result = testDownload(song);
-  if (!result.ok) return result;
+async function downloadBuffer(song) {
+  if (!song || !song.id) return { ok: false, error: '歌曲信息缺失' };
+  const name = `${song.singer} - ${song.name}`.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+  if (song.platform !== 'mock') {
+    if (!remote.sources.includes(song.platform) || !/^[\w-]{1,180}$/.test(String(song.id))) {
+      return { ok: false, error: '音乐源或歌曲编号无效' };
+    }
+    try {
+      const { buffer, ext } = await remote.audio(song.platform, song.id);
+      return { ok: true, filename: `${name}.${ext}`, buffer };
+    } catch {
+      return { ok: false, error: '该歌曲无法下载，请更换歌曲或稍后重试' };
+    }
+  }
+  if (String(song.id).includes('BAD')) return { ok: false, error: '下载测试失败，请更换歌曲' };
   // MVP 生成一段可下载的占位 MP3 帧数据；接入真实平台后替换为上游响应 buffer。
   const header = Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00TSongsSXZ mock audio', 'binary');
   const frame = Buffer.alloc(4096, 0x00);
-  return { ok: true, filename: result.filename, buffer: Buffer.concat([header, frame]) };
+  return { ok: true, filename: `${name}.mp3`, buffer: Buffer.concat([header, frame]) };
 }
 
 module.exports = {

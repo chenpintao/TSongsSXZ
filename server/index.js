@@ -244,13 +244,13 @@ app.post('/api/admin/login', (req, res) => {
 
 // ---------- 点歌端业务 ----------
 
-app.get('/api/music/search', authSession, (req, res) => {
-  const result = music.search(req.query.q);
+app.get('/api/music/search', authSession, async (req, res) => {
+  const result = await music.search(req.query.q);
   if (!result.ok) return res.status(result.status || 400).json({ error: result.error });
   return res.json(result);
 });
 
-app.post('/api/songs', authSession, (req, res) => {
+app.post('/api/songs', authSession, async (req, res) => {
   const cfg = getConfig();
   const now = new Date();
   if (currentPhase(localDate(now), cfg, now) !== 'open') {
@@ -268,8 +268,9 @@ app.post('/api/songs', authSession, (req, res) => {
     return res.status(400).json({ error: '该歌曲已被加入黑名单，请选择其他歌曲' });
   }
 
-  const dl = music.testDownload(song);
+  const dl = await music.testDownload(song);
   if (!dl.ok) return res.status(400).json({ error: dl.error });
+  if (countToday(uid) >= 2) return res.status(429).json({ error: '今日点歌次数已用完（每天最多2次）' });
 
   const user = ensureUser(uid, 80, 1);
   const srcCredit = Number((cfg.sourceCredit || {})[song.platform || cfg.musicPlatform]);
@@ -477,7 +478,7 @@ app.get('/api/admin/playlist', authAdmin, (req, res) => {
   });
 });
 
-app.get('/api/admin/download', authAdmin, (req, res) => {
+app.get('/api/admin/download', authAdmin, async (req, res) => {
   const date = String(req.query.date || localDate());
   const rows = db.db.prepare(`
     SELECT sub.song_name, sub.singer, sub.platform, sub.id, sub.source_song_id
@@ -487,11 +488,14 @@ app.get('/api/admin/download', authAdmin, (req, res) => {
   const files = [];
   const manifest = rows.map((r, i) => `${i + 1}. ${r.singer} - ${r.song_name} (${r.platform})`).join('\n');
   files.push({ name: 'playlist.txt', data: Buffer.from(`TSongsSXZ ${date}\n\n${manifest}\n`, 'utf8') });
+  const failures = [];
   for (const row of rows) {
     const song = { id: row.source_song_id || row.id, name: row.song_name, singer: row.singer, platform: row.platform };
-    const result = music.downloadBuffer(song);
+    const result = await music.downloadBuffer(song);
     if (result.ok) files.push({ name: result.filename, data: result.buffer });
+    else failures.push(`${song.singer} - ${song.name}: ${result.error}`);
   }
+  if (failures.length) files.push({ name: 'download-errors.txt', data: Buffer.from(failures.join('\n')) });
   const zip = createZip(files, new Date());
   addLog('admin', 'download', `date=${date} files=${files.length}`, clientIp(req));
   res.setHeader('Content-Type', 'application/zip');
@@ -513,8 +517,6 @@ app.post('/api/admin/page', express.text({ type: '*/*', limit: '5mb' }), authAdm
   addLog('admin', 'page_update', `version=${version} hash=${hash.slice(0, 12)}`, clientIp(req));
   return res.json({ version, hash, note: '请将该hash写入点歌端 TRUSTED_HASHES 后客户端才会接受更新' });
 });
-
-app.use(express.static(WEB_DIR, { index: false, maxAge: 0 }));
 
 app.use((req, res) => res.status(404).json({ error: 'not found' }));
 

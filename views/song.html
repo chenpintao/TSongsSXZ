@@ -1,0 +1,965 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>校园点歌 TSongsSXZ</title>
+<style>
+  :root {
+    --bg: #eef3f8;
+    --card: #ffffff;
+    --text: #1c2733;
+    --muted: #6b7785;
+    --primary: #2f6fed;
+    --ok: #16855b;
+    --warn: #a96600;
+    --danger: #c23b3b;
+    --line: #e2e8f0;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  .hidden { display: none !important; }
+  .screen { min-height: 100vh; }
+  .topbar {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 20px 24px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .title-wrap h1 { margin: 0; font-size: 26px; letter-spacing: .5px; }
+  .subtitle { margin-top: 6px; color: var(--muted); font-size: 14px; }
+  .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .badge {
+    display: inline-block;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: #e8eef6;
+    color: #46546a;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge.open { background: #e4f6ed; color: var(--ok); }
+  .badge.paused { background: #fff1d8; color: var(--warn); }
+  .badge.published { background: #e9ecff; color: #4b52c7; }
+  .badge.dev { background: #f3e8ff; color: #7a3db8; }
+  .btn {
+    min-height: 52px;
+    padding: 0 26px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--primary);
+    color: #ffffff;
+    font-size: 18px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.exit {
+    background: #ffffff;
+    color: #46546a;
+    border: 1px solid var(--line);
+    min-height: 46px;
+    padding: 0 20px;
+    font-size: 16px;
+  }
+  .btn.ghost { background: #e8eef6; color: var(--text); }
+  .main {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 8px 24px 32px;
+    display: grid;
+    gap: 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 22px;
+    box-shadow: 0 8px 24px rgba(31, 54, 86, .06);
+  }
+  .card-title { margin: 0 0 14px; font-size: 20px; }
+  .section-sub { margin: 18px 0 6px; font-size: 16px; color: var(--muted); font-weight: 600; }
+  .field-label { display: block; margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+  .text-input {
+    width: 100%;
+    min-height: 52px;
+    padding: 12px 14px;
+    border: 1px solid #cfd8e3;
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--text);
+    font-size: 17px;
+    font-family: inherit;
+    outline: none;
+  }
+  .text-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(47, 111, 237, .12); }
+  .hint { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .results {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .result-item {
+    text-align: left;
+    min-height: 76px;
+    padding: 14px;
+    border: 2px solid transparent;
+    border-radius: 14px;
+    background: #f6f8fb;
+    color: var(--text);
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .result-item.selected { border-color: var(--primary); background: #eef4ff; }
+  .result-main { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+  .pill {
+    display: inline-block;
+    margin: 0 6px 4px 0;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #e8edf4;
+    color: #536173;
+    font-size: 13px;
+  }
+  .selected-box {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #eef4ff;
+    color: #234a94;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .muted { color: var(--muted); font-size: 15px; }
+  .counter { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .tip { color: var(--warn); font-size: 14px; margin-top: 6px; }
+  .inline-error { color: var(--danger); font-size: 15px; margin-top: 10px; }
+  .inline-ok { color: var(--ok); font-size: 15px; margin-top: 10px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .blacklist-item { padding: 9px 0; border-bottom: 1px dashed var(--line); font-size: 15px; }
+  .blacklist-item:last-child { border-bottom: 0; }
+  .pause-notice { color: var(--warn); font-size: 19px; font-weight: 700; }
+  .window-row { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .window-row:last-child { border-bottom: 0; }
+  .song-row { padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .song-row:last-child { border-bottom: 0; }
+  .song-name { font-size: 18px; font-weight: 700; }
+  .song-singer { margin-left: 10px; color: var(--muted); font-size: 15px; }
+  .song-meta { margin-top: 6px; color: #46546a; font-size: 15px; }
+  .tag {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    vertical-align: middle;
+  }
+  .tag.admin { background: #fff2d9; color: var(--warn); }
+  .centered { max-width: 560px; margin: 12vh auto; text-align: center; }
+  .centered h1 { margin: 18px 0 10px; font-size: 24px; }
+  .centered p { margin: 0 0 24px; color: var(--muted); font-size: 17px; line-height: 1.6; }
+  .error-mark {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto;
+    border-radius: 50%;
+    background: #fdeaea;
+    color: var(--danger);
+    font-size: 36px;
+    font-weight: 700;
+    line-height: 64px;
+  }
+  .brand { color: var(--primary); font-size: 18px; font-weight: 700; letter-spacing: 2px; }
+  .loading-text { margin: 16px 0 12px; font-size: 18px; color: var(--muted); }
+  .loading-dots span {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin: 0 4px;
+    border-radius: 50%;
+    background: #9db5e8;
+    animation: pulse 1.1s infinite ease-in-out;
+  }
+  .loading-dots span:nth-child(2) { animation-delay: .18s; }
+  .loading-dots span:nth-child(3) { animation-delay: .36s; }
+  @keyframes pulse { 0%, 80%, 100% { opacity: .35; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-5px); } }
+  @media (max-width: 640px) {
+    .topbar { padding: 16px 16px 6px; }
+    .title-wrap h1 { font-size: 22px; }
+    .main { padding: 8px 16px 24px; }
+    .card { padding: 18px; border-radius: 16px; }
+    .btn.submit { width: 100%; }
+  }
+  .card { box-shadow: none; border-radius: 4px; }
+  .text-input:focus { box-shadow: none; outline: 1px solid var(--primary); }
+</style>
+</head>
+<body>
+  <div id="screenLoading" class="screen">
+    <div class="card centered">
+      <div class="brand">TSONGS SXZ</div>
+      <div class="loading-text">正在启动校园点歌...</div>
+      <div class="loading-dots"><span></span><span></span><span></span></div>
+    </div>
+  </div>
+
+  <div id="screenError" class="screen hidden">
+    <div class="card centered">
+      <div class="error-mark">!</div>
+      <h1>无法继续</h1>
+      <p id="errorText"></p>
+      <button id="errorExit" type="button" class="btn ghost">退出</button>
+    </div>
+  </div>
+
+  <div id="screenApp" class="screen hidden">
+    <header class="topbar">
+      <div class="title-wrap">
+        <h1>校园点歌 TSongsSXZ</h1>
+        <div id="subtitle" class="subtitle"></div>
+      </div>
+      <div class="top-actions">
+        <span id="phaseBadge" class="badge">加载中</span>
+        <span id="devBadge" class="badge dev hidden">开发模式</span>
+        <button id="exitBtn" type="button" class="btn exit">退出</button>
+      </div>
+    </header>
+    <main id="main" class="main"></main>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  const SERVER_ORIGIN = 'http://127.0.0.1:3000'; // 部署时改为实际内网IP，例如 http://10.0.0.1:3000
+  const PAGE_VERSION = 'v1';
+  const TRUSTED_HASHES = { 'v1': '3a13c582fc16abb4eda23c7e60b66a1c72b7aa4d0a3a196406dc8b19ad98e597' };
+
+  function utf8Encode(str) {
+    const bytes = [];
+    for (let i = 0; i < str.length; i++) {
+      let code = str.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          const cp = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00);
+          bytes.push(0xF0 | (cp >>> 18), 0x80 | ((cp >>> 12) & 0x3F), 0x80 | ((cp >>> 6) & 0x3F), 0x80 | (cp & 0x3F));
+          i++;
+          continue;
+        }
+      }
+      if (code < 0x80) {
+        bytes.push(code);
+      } else if (code < 0x800) {
+        bytes.push(0xC0 | (code >>> 6), 0x80 | (code & 0x3F));
+      } else if (code >= 0xD800 && code <= 0xDFFF) {
+        bytes.push(0xEF, 0xBF, 0xBD);
+      } else {
+        bytes.push(0xE0 | (code >>> 12), 0x80 | ((code >>> 6) & 0x3F), 0x80 | (code & 0x3F));
+      }
+    }
+    return bytes;
+  }
+
+  function rotr(x, n) {
+    return ((x >>> n) | (x << (32 - n))) >>> 0;
+  }
+
+  function sha256(message) {
+    const K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    const H = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ];
+    const bytes = utf8Encode(message);
+    const bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) { bytes.push(0); }
+    const hi = Math.floor(bitLen / 0x100000000);
+    const lo = bitLen >>> 0;
+    bytes.push((hi >>> 24) & 0xFF, (hi >>> 16) & 0xFF, (hi >>> 8) & 0xFF, hi & 0xFF);
+    bytes.push((lo >>> 24) & 0xFF, (lo >>> 16) & 0xFF, (lo >>> 8) & 0xFF, lo & 0xFF);
+
+    const w = new Array(64);
+    for (let offset = 0; offset < bytes.length; offset += 64) {
+      for (let t = 0; t < 16; t++) {
+        const j = offset + t * 4;
+        w[t] = (((bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3]) >>> 0);
+      }
+      for (let t = 16; t < 64; t++) {
+        const x = w[t - 15];
+        const y = w[t - 2];
+        const s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3);
+        const s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10);
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+      }
+      let a = H[0], b = H[1], c = H[2], d = H[3];
+      let e = H[4], f = H[5], g = H[6], h = H[7];
+      for (let t = 0; t < 64; t++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + K[t] + w[t]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e;
+        e = (d + temp1) >>> 0;
+        d = c; c = b; b = a;
+        a = (temp1 + temp2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0;
+      H[1] = (H[1] + b) >>> 0;
+      H[2] = (H[2] + c) >>> 0;
+      H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0;
+      H[5] = (H[5] + f) >>> 0;
+      H[6] = (H[6] + g) >>> 0;
+      H[7] = (H[7] + h) >>> 0;
+    }
+    let out = '';
+    for (let i = 0; i < 8; i++) {
+      out += ('00000000' + H[i].toString(16)).slice(-8);
+    }
+    return out;
+  }
+
+  function normalizeForHash(html) {
+    return html.replace(/const TRUSTED_HASHES\s*=\s*\{[\s\S]*?\};/, 'const TRUSTED_HASHES = {};');
+  }
+
+  const query = new URLSearchParams(location.search);
+  let devMode = false;
+  const updateKey = 'tsongssxz.updated.' + PAGE_VERSION;
+
+  const els = {
+    screenLoading: document.getElementById('screenLoading'),
+    screenError: document.getElementById('screenError'),
+    screenApp: document.getElementById('screenApp'),
+    errorText: document.getElementById('errorText'),
+    errorExit: document.getElementById('errorExit'),
+    exitBtn: document.getElementById('exitBtn'),
+    phaseBadge: document.getElementById('phaseBadge'),
+    devBadge: document.getElementById('devBadge'),
+    subtitle: document.getElementById('subtitle'),
+    main: document.getElementById('main')
+  };
+
+  let token = '';
+  let sessionInfo = null;
+  let selectedSong = null;
+  let remainingToday = 0;
+  let searchTimer = null;
+  let searchSeq = 0;
+  let submitting = false;
+
+  function showScreen(name) {
+    els.screenLoading.classList.toggle('hidden', name !== 'loading');
+    els.screenError.classList.toggle('hidden', name !== 'error');
+    els.screenApp.classList.toggle('hidden', name !== 'app');
+  }
+
+  function fail(message) {
+    els.errorText.textContent = message || '启动失败，请重试';
+    showScreen('error');
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) { node.removeChild(node.firstChild); }
+  }
+
+  function newCard(titleText) {
+    const card = el('section', 'card');
+    if (titleText) { card.appendChild(el('h2', 'card-title', titleText)); }
+    return card;
+  }
+
+  async function api(path, options) {
+    const opts = options || {};
+    const headers = {};
+    if (opts.headers) {
+      for (const key in opts.headers) {
+        if (Object.prototype.hasOwnProperty.call(opts.headers, key)) { headers[key] = opts.headers[key]; }
+      }
+    }
+    let body;
+    if (opts.body !== undefined) {
+      body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
+      if (!headers['Content-Type']) { headers['Content-Type'] = 'application/json'; }
+    }
+    if (token) { headers['Authorization'] = 'Bearer ' + token; }
+
+    let response;
+    try {
+      response = await fetch(SERVER_ORIGIN + path, {
+        method: opts.method || 'GET',
+        headers: headers,
+        body: body,
+        cache: 'no-store'
+      });
+    } catch (e) {
+      const err = new Error('无法连接服务器，请检查网络');
+      err.code = 'NETWORK';
+      throw err;
+    }
+
+    let data = null;
+    try { data = await response.json(); } catch (e) { data = null; }
+    if (!response.ok) {
+      const message = data && (data.error || data.message)
+        ? String(data.error || data.message)
+        : ('服务器返回错误（' + response.status + '）');
+      const err = new Error(message);
+      err.code = 'HTTP';
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+
+  function isInWebView() {
+    const ua = navigator.userAgent || '';
+    return !!(window.TSongsBridge || window.WebViewJavascriptBridge ||
+      ua.indexOf('TSongsWebView') >= 0 || ua.indexOf('TSongsSXZ') >= 0);
+  }
+
+  function normalizeIdentity(value) {
+    let obj = value;
+    if (typeof obj === 'string') {
+      try { obj = JSON.parse(obj); } catch (e) { throw new Error('身份数据格式错误'); }
+    }
+    if (!obj || typeof obj !== 'object' || !obj.uid) { throw new Error('身份数据无效'); }
+    return {
+      uid: obj.uid,
+      name: obj.name,
+      deviceId: obj.deviceId,
+      ts: obj.ts,
+      sign: obj.sign
+    };
+  }
+
+  function getIdentity() {
+    return new Promise(function (resolve, reject) {
+      let settled = false;
+      let timer = null;
+      function finish(value) {
+        if (settled) { return; }
+        settled = true;
+        if (timer) { clearTimeout(timer); }
+        try { resolve(normalizeIdentity(value)); } catch (e) { reject(e); }
+      }
+      timer = setTimeout(function () {
+        if (!settled) {
+          settled = true;
+          reject(new Error('身份获取超时'));
+        }
+      }, 8000);
+
+      try {
+        if (window.TSongsBridge && typeof window.TSongsBridge.getIdentity === 'function') {
+          window.TSongsBridge.getIdentity(finish);
+          return;
+        }
+        if (window.WebViewJavascriptBridge && typeof window.WebViewJavascriptBridge.callHandler === 'function') {
+          window.WebViewJavascriptBridge.callHandler('getIdentity', {}, finish);
+          return;
+        }
+      } catch (e) {
+        settled = true;
+        if (timer) { clearTimeout(timer); }
+        reject(e);
+        return;
+      }
+
+      if (devMode) {
+        const uid = query.get('uid') || 'DEV001';
+        api('/api/dev/identity?uid=' + encodeURIComponent(uid))
+          .then(finish)
+          .catch(function (err) {
+            if (!settled) {
+              settled = true;
+              if (timer) { clearTimeout(timer); }
+              reject(err);
+            }
+          });
+        return;
+      }
+      settled = true;
+      if (timer) { clearTimeout(timer); }
+      reject(new Error('未检测到可用的身份桥接'));
+    });
+  }
+
+  function fallbackExit() {
+    try { window.close(); } catch (e) {}
+    try { history.back(); } catch (e) {}
+  }
+
+  function exitWebView() {
+    let called = false;
+    try {
+      if (window.TSongsBridge && typeof window.TSongsBridge.exit === 'function') {
+        window.TSongsBridge.exit();
+        called = true;
+      } else if (window.TSongsBridge && typeof window.TSongsBridge.close === 'function') {
+        window.TSongsBridge.close();
+        called = true;
+      } else if (window.WebViewJavascriptBridge && typeof window.WebViewJavascriptBridge.callHandler === 'function') {
+        window.WebViewJavascriptBridge.callHandler('exit');
+        called = true;
+      }
+    } catch (e) {}
+    if (called) { setTimeout(fallbackExit, 800); } else { fallbackExit(); }
+  }
+
+  async function checkUpdate() {
+    let data;
+    try {
+      data = await api('/api/latest-page?version=' + encodeURIComponent(PAGE_VERSION));
+    } catch (err) {
+      if (err && err.code === 'NETWORK') { throw err; }
+      throw new Error('热更新检查失败：' + (err && err.message ? err.message : '请求失败'));
+    }
+    if (!data || typeof data !== 'object' || typeof data.html !== 'string' || typeof data.hash !== 'string') {
+      throw new Error('热更新数据无效');
+    }
+    if (!Object.prototype.hasOwnProperty.call(TRUSTED_HASHES, data.version)) {
+      throw new Error('热更新版本不在可信列表中');
+    }
+
+    const actual = sha256(normalizeForHash(data.html));
+    if (actual.toLowerCase() !== data.hash.toLowerCase() || TRUSTED_HASHES[data.version] !== data.hash) {
+      throw new Error('页面校验失败，已阻止加载');
+    }
+
+    if (data.upToDate === false) {
+      let marked = null;
+      try { marked = sessionStorage.getItem(updateKey); } catch (e) {}
+      if (marked === data.hash) { return false; }
+      try { sessionStorage.setItem(updateKey, data.hash); } catch (e) {}
+      document.open();
+      document.write(data.html);
+      document.close();
+      return true;
+    }
+    return false;
+  }
+
+  function countCodePoints(str) {
+    let n = 0;
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xDC00 && next <= 0xDFFF) { i++; }
+      }
+      n++;
+    }
+    return n;
+  }
+
+  function truncateCodePoints(str, max) {
+    let out = '';
+    let n = 0;
+    for (let i = 0; i < str.length && n < max; i++) {
+      let unit = str.charAt(i);
+      const code = str.charCodeAt(i);
+      if (code >= 0xD800 && code <= 0xDBFF && i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          unit += str.charAt(i + 1);
+          i++;
+        }
+      }
+      out += unit;
+      n++;
+    }
+    return out;
+  }
+
+  function formatDuration(value) {
+    if (value === undefined || value === null || value === '') { return '时长未知'; }
+    const n = Number(value);
+    if (!isFinite(n) || n < 0) { return String(value); }
+    const total = Math.floor(n);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return m + ':' + (s < 10 ? '0' + s : String(s));
+  }
+
+  function asList(data) {
+    if (Array.isArray(data)) { return data; }
+    if (data && typeof data === 'object') {
+      if (Array.isArray(data.songs)) { return data.songs; }
+      if (Array.isArray(data.results)) { return data.results; }
+      if (Array.isArray(data.list)) { return data.list; }
+    }
+    return [];
+  }
+
+  function isAdminChoice(item) {
+    if (!item || typeof item !== 'object') { return false; }
+    return item.adminSelected === true || item.isAdminSelected === true ||
+      item.selectedByAdmin === true || item.adminPick === true ||
+      item.selectedBy === 'admin' || item.source === 'admin' || item.admin === true;
+  }
+
+  function setBadge(phase) {
+    const labels = { open: '开放中', paused: '已暂停', published: '已发布' };
+    els.phaseBadge.className = 'badge' + (labels[phase] ? ' ' + phase : '');
+    els.phaseBadge.textContent = labels[phase] || '状态未知';
+  }
+
+  function renderSearchResults(container, data, onSelect) {
+    clear(container);
+    const list = asList(data);
+    if (!list.length) {
+      container.appendChild(el('div', 'muted', '没有找到相关歌曲'));
+      return;
+    }
+    list.forEach(function (item) {
+      if (!item || typeof item !== 'object') { return; }
+      const btn = el('button', 'result-item');
+      btn.type = 'button';
+      btn.appendChild(el('div', 'result-main', item.name !== undefined && item.name !== null ? String(item.name) : '未命名歌曲'));
+      const meta = el('div', 'result-meta');
+      meta.appendChild(el('span', 'pill', item.singer !== undefined && item.singer !== null ? String(item.singer) : '未知歌手'));
+      meta.appendChild(el('span', 'pill', item.platform !== undefined && item.platform !== null ? String(item.platform) : '未知平台'));
+      meta.appendChild(el('span', 'pill', formatDuration(item.durationSec)));
+      btn.appendChild(meta);
+      btn.addEventListener('click', function () {
+        const all = container.querySelectorAll('.result-item');
+        for (let i = 0; i < all.length; i++) { all[i].classList.remove('selected'); }
+        btn.classList.add('selected');
+        onSelect({
+          id: item.id,
+          name: item.name,
+          singer: item.singer,
+          platform: item.platform,
+          durationSec: item.durationSec
+        });
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function renderOpen(status, main) {
+    const searchCard = newCard('搜索歌曲');
+    searchCard.appendChild(el('div', 'hint', '输入歌名或歌手后自动搜索，点击结果即可选中'));
+    const searchInput = el('input', 'text-input');
+    searchInput.type = 'text';
+    searchInput.placeholder = '请输入歌曲名或歌手';
+    searchCard.appendChild(searchInput);
+
+    const results = el('div', 'results');
+    const placeholder = el('div', 'muted', '输入关键词搜索歌曲');
+    results.appendChild(placeholder);
+    searchCard.appendChild(results);
+
+    const selectedBox = el('div', 'selected-box hidden');
+    searchCard.appendChild(selectedBox);
+
+    searchInput.addEventListener('input', function () {
+      const q = searchInput.value.trim();
+      if (searchTimer) { clearTimeout(searchTimer); }
+      const seq = ++searchSeq;
+      if (!q) {
+        selectedSong = null;
+        selectedBox.classList.add('hidden');
+        clear(results);
+        results.appendChild(el('div', 'muted', '输入关键词搜索歌曲'));
+        return;
+      }
+      searchTimer = setTimeout(async function () {
+        try {
+          const data = await api('/api/music/search?q=' + encodeURIComponent(q));
+          if (seq !== searchSeq) { return; }
+          renderSearchResults(results, data, function (song) {
+            selectedSong = song;
+            clear(selectedBox);
+            selectedBox.appendChild(el('span', '', '已选歌曲：'));
+            selectedBox.appendChild(el('span', '', song.name !== undefined && song.name !== null ? String(song.name) : '未命名歌曲'));
+            selectedBox.appendChild(el('span', '', ' - '));
+            selectedBox.appendChild(el('span', '', song.singer !== undefined && song.singer !== null ? String(song.singer) : '未知歌手'));
+            selectedBox.classList.remove('hidden');
+          });
+        } catch (err) {
+          if (seq !== searchSeq) { return; }
+          clear(results);
+          const msg = err && err.code === 'NETWORK' ? '无法连接服务器，请检查网络' : (err && err.message ? err.message : '搜索失败');
+          results.appendChild(el('div', 'inline-error', msg));
+        }
+      }, 300);
+    });
+
+    const infoCard = newCard('填写点歌信息');
+    const targetLabel = el('label', 'field-label', '对象（最多 30 字）');
+    const targetInput = el('input', 'text-input');
+    targetInput.type = 'text';
+    targetInput.placeholder = '请输入要送给的对象';
+    const blessingLabel = el('label', 'field-label', '祝福语（最多 20 字）');
+    blessingLabel.style.marginTop = '18px';
+    const blessingInput = el('input', 'text-input');
+    blessingInput.type = 'text';
+    blessingInput.placeholder = '可以给同学留一句祝福';
+    const counter = el('div', 'counter', '0/20');
+    const blessingTip = el('div', 'tip', '建议填写祝福语');
+    infoCard.appendChild(targetLabel);
+    infoCard.appendChild(targetInput);
+    infoCard.appendChild(blessingLabel);
+    infoCard.appendChild(blessingInput);
+    infoCard.appendChild(counter);
+    infoCard.appendChild(blessingTip);
+
+    targetInput.addEventListener('input', function () {
+      const clean = targetInput.value.replace(/[\r\n]+/g, '');
+      const limited = truncateCodePoints(clean, 30);
+      if (targetInput.value !== limited) { targetInput.value = limited; }
+    });
+    blessingInput.addEventListener('input', function () {
+      const clean = blessingInput.value.replace(/[\r\n]+/g, '');
+      const limited = truncateCodePoints(clean, 20);
+      if (blessingInput.value !== limited) { blessingInput.value = limited; }
+      counter.textContent = countCodePoints(blessingInput.value) + '/20';
+      blessingTip.classList.toggle('hidden', blessingInput.value.trim() !== '');
+    });
+
+    const blacklistCard = newCard('黑名单公示');
+    const blacklist = Array.isArray(status.blacklist) ? status.blacklist : [];
+    if (!blacklist.length) {
+      blacklistCard.appendChild(el('div', 'muted', '暂无黑名单'));
+    } else {
+      blacklist.forEach(function (item) {
+        const singer = item && item.singer !== undefined && item.singer !== null ? String(item.singer) : '';
+        const name = item && item.name !== undefined && item.name !== null ? String(item.name) : '';
+        blacklistCard.appendChild(el('div', 'blacklist-item', singer + ' - ' + name));
+      });
+    }
+
+    const submitCard = newCard('提交点歌');
+    const remainingText = el('div', 'muted', '今日剩余 ' + remainingToday + ' 次');
+    const formMsg = el('div', '');
+    const submitBtn = el('button', 'btn submit', '提交点歌');
+    submitBtn.type = 'button';
+    submitCard.appendChild(remainingText);
+    submitCard.appendChild(submitBtn);
+    submitCard.appendChild(formMsg);
+
+    function setFormMsg(text, isError) {
+      formMsg.textContent = text || '';
+      formMsg.className = isError ? 'inline-error' : 'inline-ok';
+    }
+
+    function updateRemaining() {
+      remainingText.textContent = '今日剩余 ' + remainingToday + ' 次';
+      submitBtn.disabled = remainingToday <= 0 || submitting;
+      if (remainingToday <= 0 && !submitting) { setFormMsg('今日点歌次数已用完', true); }
+    }
+
+    function clearForm() {
+      searchSeq++;
+      selectedSong = null;
+      selectedBox.classList.add('hidden');
+      targetInput.value = '';
+      blessingInput.value = '';
+      counter.textContent = '0/20';
+      blessingTip.classList.remove('hidden');
+      clear(results);
+      results.appendChild(el('div', 'muted', '输入关键词搜索歌曲'));
+    }
+
+    submitBtn.addEventListener('click', async function () {
+      if (submitting) { return; }
+      if (remainingToday <= 0) { setFormMsg('今日点歌次数已用完', true); return; }
+      if (!selectedSong) { setFormMsg('请先选择歌曲', true); return; }
+      const body = {
+        song: {
+          id: selectedSong.id,
+          name: selectedSong.name,
+          singer: selectedSong.singer,
+          platform: selectedSong.platform,
+          durationSec: selectedSong.durationSec
+        },
+        target: targetInput.value.trim(),
+        blessing: blessingInput.value.trim()
+      };
+      submitting = true;
+      submitBtn.disabled = true;
+      setFormMsg('提交中...', false);
+      try {
+        const res = await api('/api/songs', { method: 'POST', body: body });
+        if (res && res.error) { throw new Error(String(res.error)); }
+        remainingToday = res && typeof res.remainingToday === 'number'
+          ? res.remainingToday
+          : Math.max(0, remainingToday - 1);
+        clearForm();
+        updateRemaining();
+        if (remainingToday <= 0) {
+          setFormMsg('提交成功，今日还可点 0 次（今日点歌次数已用完）', false);
+        } else {
+          setFormMsg('提交成功，今日还可点 ' + remainingToday + ' 次', false);
+        }
+      } catch (err) {
+        const msg = err && err.code === 'NETWORK' ? '无法连接服务器，请检查网络' : (err && err.message ? err.message : '提交失败');
+        setFormMsg(msg, true);
+      } finally {
+        submitting = false;
+        submitBtn.disabled = remainingToday <= 0;
+      }
+    });
+
+    updateRemaining();
+    main.appendChild(searchCard);
+    main.appendChild(infoCard);
+    main.appendChild(blacklistCard);
+    main.appendChild(submitCard);
+  }
+
+  function renderPaused(status, main) {
+    const card = newCard('点歌暂停');
+    card.appendChild(el('div', 'pause-notice', '点歌暂停，请在开放时间段内提交'));
+    card.appendChild(el('h3', 'section-sub', '当前开放时间段'));
+    const windows = Array.isArray(status.openWindows) ? status.openWindows : [];
+    if (!windows.length) {
+      card.appendChild(el('div', 'muted', '暂无开放时间段'));
+    } else {
+      windows.forEach(function (w) {
+        const start = w && w.start !== undefined && w.start !== null ? String(w.start) : '';
+        const end = w && w.end !== undefined && w.end !== null ? String(w.end) : '';
+        card.appendChild(el('div', 'window-row', start + ' - ' + end));
+      });
+    }
+    if (status.deadline !== undefined && status.deadline !== null) {
+      card.appendChild(el('div', 'hint', '截止时间：' + String(status.deadline)));
+    }
+    main.appendChild(card);
+  }
+
+  async function renderPublished(status, main) {
+    const card = newCard('今日歌曲');
+    card.appendChild(el('div', 'muted', '正在加载今日歌曲...'));
+    main.appendChild(card);
+    const data = await api('/api/results');
+    const list = asList(data);
+    clear(card);
+    card.appendChild(el('h2', 'card-title', '今日歌曲'));
+    if (!list.length) {
+      card.appendChild(el('div', 'muted', '今日暂无歌曲'));
+      return;
+    }
+    list.forEach(function (item) {
+      if (!item || typeof item !== 'object') { return; }
+      const row = el('article', 'song-row');
+      const titleLine = el('div', 'song-title');
+      titleLine.appendChild(el('span', 'song-name', item.name !== undefined && item.name !== null ? String(item.name) : ''));
+      if (item.singer !== undefined && item.singer !== null) {
+        titleLine.appendChild(el('span', 'song-singer', String(item.singer)));
+      }
+      if (isAdminChoice(item)) { titleLine.appendChild(el('span', 'tag admin', '管理员选择')); }
+      row.appendChild(titleLine);
+      if (status.showTarget && item.target !== undefined && item.target !== null && String(item.target).trim() !== '') {
+        row.appendChild(el('div', 'song-meta', '对象：' + String(item.target)));
+      }
+      if (status.showBlessing && item.blessing !== undefined && item.blessing !== null && String(item.blessing).trim() !== '') {
+        row.appendChild(el('div', 'song-meta', '祝福语：' + String(item.blessing)));
+      }
+      card.appendChild(row);
+    });
+  }
+
+  async function renderStatus(status) {
+    if (!status || typeof status !== 'object' || !status.phase) { throw new Error('状态数据无效'); }
+    setBadge(status.phase);
+    els.devBadge.classList.toggle('hidden', !(status.devMode === true || devMode));
+    els.subtitle.textContent = [
+      status.date ? '日期：' + String(status.date) : '',
+      status.now ? '时间：' + String(status.now) : ''
+    ].filter(Boolean).join('  ·  ');
+
+    clear(els.main);
+    if (status.phase === 'open') {
+      renderOpen(status, els.main);
+    } else if (status.phase === 'paused') {
+      renderPaused(status, els.main);
+    } else if (status.phase === 'published') {
+      await renderPublished(status, els.main);
+    } else {
+      throw new Error('未知的点歌状态');
+    }
+  }
+
+  async function bootstrap() {
+    let status;
+    try {
+      status = await api('/api/status');
+    } catch (err) {
+      fail('无法连接服务器，请检查网络');
+      return;
+    }
+
+    // 服务端开启开发模式时，跳过 WebView 环境校验，可直接在普通浏览器调试。
+    if (status && status.devMode === true) devMode = true;
+    if (!devMode && !isInWebView()) {
+      fail('请在校园平板 WebView 中打开');
+      return;
+    }
+
+    try {
+      const identity = await getIdentity();
+      const session = await api('/api/session', { method: 'POST', body: identity });
+      if (!session || !session.token) { throw new Error('会话创建失败'); }
+      token = session.token;
+      sessionInfo = session;
+      remainingToday = typeof session.remainingToday === 'number' ? session.remainingToday : 0;
+
+      const updated = await checkUpdate();
+      if (updated) { return; }
+
+      await renderStatus(status);
+      showScreen('app');
+    } catch (err) {
+      if (err && err.code === 'NETWORK') {
+        fail('无法连接服务器，请检查网络');
+      } else {
+        fail(err && err.message ? err.message : '启动失败，请重试');
+      }
+    }
+  }
+
+  els.exitBtn.addEventListener('click', exitWebView);
+  els.errorExit.addEventListener('click', exitWebView);
+  bootstrap();
+})();
+</script>
+</body>
+</html>

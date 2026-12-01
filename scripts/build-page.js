@@ -17,5 +17,10 @@ if (!html.includes(hash)) {
 fs.writeFileSync(file, html, 'utf8');
 
 savePage('v1', html, hash);
+const entry = path.join(WEB_DIR, '..', 'web', 'song.html');
+const fullHash = crypto.createHash('sha256').update(html).digest('hex');
+const loader = fs.readFileSync(entry, 'utf8');
+if (!/const trustedHash = '(?:BUILD_HASH|[a-f0-9]{64})';/.test(loader)) throw new Error('点歌入口缺少可信哈希');
+fs.writeFileSync(entry, loader.replace(/const trustedHash = '(?:BUILD_HASH|[a-f0-9]{64})';/, `const trustedHash = '${fullHash}';`));
 console.log(`song.html trusted hash: ${hash}`);
 console.log('已将 v1 写入 TRUSTED_HASHES 并更新数据库活动页面。');

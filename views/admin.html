@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TSongsSXZ 管理端</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --panel: #ffffff;
+      --ink: #1f2937;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --brand: #2563eb;
+      --brand-dark: #1d4ed8;
+      --ok: #059669;
+      --err: #dc2626;
+      --warn: #d97706;
+      --soft: #f8fafc;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, .08), 0 8px 24px rgba(15, 23, 42, .04);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    button, input, select, textarea { font: inherit; }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      border-radius: 6px;
+      padding: 6px 12px;
+      transition: background .15s, border-color .15s, color .15s;
+    }
+    button:hover { background: var(--soft); border-color: #cbd5e1; }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    button.primary:hover { background: var(--brand-dark); border-color: var(--brand-dark); }
+    button.danger { color: var(--err); }
+    button:disabled { cursor: not-allowed; opacity: .55; }
+    input[type="text"], input[type="password"], input[type="date"], input[type="time"],
+    input[type="datetime-local"], input[type="number"], select, textarea {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 7px 9px;
+      background: #fff;
+      color: var(--ink);
+      max-width: 100%;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: 2px solid rgba(37, 99, 235, .18);
+      border-color: var(--brand);
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+      padding: 14px 24px;
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { font-size: 20px; font-weight: 700; letter-spacing: .3px; }
+    .brand span { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 8px; }
+    .token-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .token-box label { color: var(--muted); }
+    .token-box input { width: 300px; }
+    .login-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, .55);
+    }
+    .login-overlay.hidden { display: none; }
+    .login-card {
+      width: 360px;
+      max-width: calc(100vw - 32px);
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 20px 60px rgba(15, 23, 42, .25);
+      padding: 28px;
+    }
+    .login-card h1 { margin: 0 0 6px; font-size: 20px; }
+    .login-card p.hint { margin: 0 0 20px; }
+    .login-card label { display: block; margin-bottom: 6px; color: var(--muted); }
+    .login-card input { width: 100%; margin-bottom: 12px; }
+    .login-card button { width: 100%; }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 0 24px;
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+    }
+    .tab-btn {
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      padding: 12px 16px;
+      white-space: nowrap;
+      color: var(--muted);
+    }
+    .tab-btn:hover { background: var(--soft); border-color: transparent; }
+    .tab-btn.active { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
+    main { padding: 22px 24px 40px; max-width: 1600px; margin: 0 auto; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 4px; font-size: 17px; }
+    .card .hint { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+    .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+    .toolbar label { color: var(--muted); }
+    .status { min-height: 22px; margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+    .status.ok { color: var(--ok); }
+    .status.error { color: var(--err); }
+    .status.warn { color: var(--warn); }
+    .grid-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+    .stat {
+      background: var(--soft);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .stat .label { color: var(--muted); font-size: 13px; }
+    .stat .value { display: block; margin-top: 6px; font-size: 26px; font-weight: 700; }
+    .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+      white-space: nowrap;
+    }
+    th { background: var(--soft); color: var(--muted); font-weight: 600; position: sticky; top: 0; z-index: 1; }
+    tr:last-child td { border-bottom: 0; }
+    td.long { white-space: normal; min-width: 180px; max-width: 280px; word-break: break-word; }
+    .empty { padding: 22px; text-align: center; color: var(--muted); }
+    .inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 18px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field > label { color: var(--muted); font-size: 13px; }
+    .checks { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding: 6px 0; }
+    .checks label { display: inline-flex; gap: 6px; align-items: center; }
+    .window-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+    .window-row input[type="time"] { width: 120px; }
+    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .summary > div { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+    .summary span { display: block; color: var(--muted); font-size: 12px; }
+    .summary strong { display: block; font-size: 20px; margin-top: 4px; }
+    textarea { width: 100%; min-height: 280px; resize: vertical; font-family: Consolas, "Courier New", monospace; font-size: 13px; }
+    .notice {
+      margin-top: 10px;
+      padding: 10px 12px;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    .mono { font-family: Consolas, "Courier New", monospace; word-break: break-all; }
+    #toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 99; }
+    .toast {
+      max-width: 380px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: #111827;
+      color: #fff;
+      box-shadow: 0 8px 24px rgba(0,0,0,.18);
+      font-size: 13px;
+    }
+    .toast.ok { background: #047857; }
+    .toast.error { background: #b91c1c; }
+    .toast.warn { background: #b45309; }
+    body { background: #f5f5f5; }
+    .card, .login-card, .toast { box-shadow: none; border: 1px solid var(--line); border-radius: 4px; }
+    .login-overlay { background: #f5f5f5; }
+  </style>
+</head>
+<body>
+  <div id="loginOverlay" class="login-overlay">
+    <div class="login-card">
+      <h1>TSongsSXZ 管理端</h1>
+      <p class="hint">请输入管理密码后登录</p>
+      <label for="admin-password">管理密码</label>
+      <input id="admin-password" type="password" autocomplete="current-password" placeholder="管理密码">
+      <button id="login-btn" class="primary" type="button">登录</button>
+      <p id="login-status" class="status"></p>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">TSongsSXZ <span>校园点歌平台 · 管理端</span></div>
+    <div class="token-box">
+      <span id="admin-user">未登录</span>
+      <button id="logout-btn" type="button">退出登录</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="管理端导航">
+    <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="overview">概览</button>
+    <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="requests">点歌记录</button>
+    <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="blacklist">黑名单</button>
+    <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="config">配置</button>
+    <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="playlist">播放列表</button>
+    <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="logs">日志</button>
+    <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="hotupdate">页面热更新</button>
+  </nav>
+
+  <main>
+    <section id="tab-overview" class="tab-panel active" role="tabpanel">
+      <div class="card">
+        <h2>运行概览</h2>
+        <p class="hint">数据来自 GET /api/admin/overview。</p>
+        <div class="grid-cards">
+          <div class="stat"><span class="label">今日点歌</span><strong class="value" id="ov-today">-</strong></div>
+          <div class="stat"><span class="label">累计点歌</span><strong class="value" id="ov-total">-</strong></div>
+          <div class="stat"><span class="label">播放列表曲目数</span><strong class="value" id="ov-playlist">-</strong></div>
+          <div class="stat"><span class="label">公示状态</span><strong class="value" id="ov-published">-</strong></div>
+          <div class="stat"><span class="label">当前阶段</span><strong class="value" id="ov-phase">-</strong></div>
+        </div>
+        <div class="toolbar" style="margin-top:16px;">
+          <button type="button" id="refresh-overview" class="primary">刷新概览</button>
+        </div>
+        <p id="overview-status" class="status"></p>
+      </div>
+    </section>
+
+    <section id="tab-requests" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <h2>点歌记录</h2>
+        <p class="hint">筛选并查看点歌提交；可对任意记录执行“管理员选择”。</p>
+        <div class="toolbar">
+          <label for="request-date">日期</label>
+          <input id="request-date" type="date">
+          <label for="request-status">状态</label>
+          <select id="request-status"><option value="">全部状态</option></select>
+          <button type="button" id="refresh-requests" class="primary">刷新</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>日期</th><th>UID</th><th>歌曲</th><th>歌手</th><th>平台</th>
+                <th>点歌对象</th><th>祝福语</th><th>来源</th><th>积分</th><th>提交时间</th>
+                <th>状态</th><th>管理员选择</th><th>排名</th><th>权重</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="requests-body"></tbody>
+          </table>
+        </div>
+        <p id="requests-status" class="status"></p>
+      </div>
+    </section>
+
+    <section id="tab-blacklist" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <h2>添加黑名单</h2>
+        <p class="hint">POST /api/admin/blacklist，body 为 { singer, name }。</p>
+        <div class="inline-form">
+          <label for="blacklist-singer">歌手</label>
+          <input id="blacklist-singer" type="text" placeholder="歌手">
+          <label for="blacklist-name">歌曲名</label>
+          <input id="blacklist-name" type="text" placeholder="歌曲名">
+          <button type="button" id="add-blacklist" class="primary">加入黑名单</button>
+          <button type="button" id="refresh-blacklist">刷新列表</button>
+        </div>
+        <p id="blacklist-status" class="status"></p>
+      </div>
+      <div class="card">
+        <h2>黑名单列表</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>歌手</th><th>歌曲名</th><th>归一化值</th><th>创建时间</th><th>操作</th></tr></thead>
+            <tbody id="blacklist-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-config" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <h2>系统配置</h2>
+        <p class="hint">读取 GET /api/admin/config；保存 PUT /api/admin/config。截止时间按浏览器本地时区显示，保存时转换为 ISO 时间。</p>
+        <form id="config-form">
+          <div class="field" style="margin-bottom:12px;">
+            <label>开放时间段（HH:mm，可增删）</label>
+            <div id="open-windows"></div>
+            <button type="button" id="add-window">新增时间段</button>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="config-deadline">截止时间</label>
+              <input id="config-deadline" type="datetime-local" step="1">
+            </div>
+            <div class="field">
+              <label for="config-platform">音乐平台</label>
+              <select id="config-platform">
+                <option value="mock">模拟曲库</option>
+                <option value="netease">网易云音乐</option>
+                <option value="qq">QQ 音乐</option>
+                <option value="kuwo">酷我音乐</option>
+                <option value="kugou">酷狗音乐</option>
+                <option value="joox">JOOX</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="config-cookie">Cookie</label>
+              <input id="config-cookie" type="text" placeholder="可选">
+            </div>
+            <div class="field">
+              <label for="config-min">最少歌曲数</label>
+              <input id="config-min" type="number" min="0" step="1">
+            </div>
+            <div class="field">
+              <label for="config-max">最多歌曲数</label>
+              <input id="config-max" type="number" min="0" step="1">
+            </div>
+            <div class="field">
+              <label for="config-duration">目标总时长（秒）</label>
+              <input id="config-duration" type="number" min="1" step="1">
+            </div>
+          </div>
+          <div class="checks">
+            <label><input id="config-show-target" type="checkbox"> 显示点歌对象</label>
+            <label><input id="config-show-blessing" type="checkbox"> 显示祝福语</label>
+            <label><input id="config-allow-same" type="checkbox"> 允许同名歌曲</label>
+            <label><input id="config-dev" type="checkbox"> 开发模式</label>
+          </div>
+          <div class="toolbar">
+            <button type="submit" class="primary">保存配置</button>
+            <button type="button" id="reload-config">重新加载</button>
+          </div>
+        </form>
+        <p id="config-status" class="status"></p>
+      </div>
+    </section>
+
+    <section id="tab-playlist" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <h2>播放列表</h2>
+        <p class="hint">抽歌、公示与下载均使用下方日期；所有操作仅调用管理端 API，不播放歌曲。</p>
+        <div class="toolbar">
+          <label for="playlist-date">日期</label>
+          <input id="playlist-date" type="date">
+          <button type="button" id="select-playlist" class="primary">重新抽歌</button>
+          <button type="button" id="publish-playlist">公示</button>
+          <button type="button" id="download-songs">下载歌曲</button>
+          <button type="button" id="refresh-playlist">刷新列表</button>
+        </div>
+        <div class="summary">
+          <div><span>总曲目数</span><strong id="playlist-count">0</strong></div>
+          <div><span>总时长（分钟）</span><strong id="playlist-minutes">0</strong></div>
+          <div><span>公示状态</span><strong id="playlist-published">未公示</strong></div>
+          <div><span>列表日期</span><strong id="playlist-date-label">-</strong></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>排名</th><th>歌曲</th><th>歌手</th><th>管理员选择</th><th>时长（秒）</th><th>点歌对象</th><th>祝福语</th><th>权重</th></tr></thead>
+            <tbody id="playlist-body"></tbody>
+          </table>
+        </div>
+        <p id="playlist-status" class="status"></p>
+      </div>
+    </section>
+
+    <section id="tab-logs" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <h2>操作日志</h2>
+        <p class="hint">GET /api/admin/logs?limit=200。</p>
+        <div class="toolbar">
+          <label for="logs-limit">条数</label>
+          <input id="logs-limit" type="number" min="1" max="2000" step="1" value="200">
+          <button type="button" id="refresh-logs" class="primary">刷新日志</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>ID</th><th>时间</th><th>操作者</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
+            <tbody id="logs-body"></tbody>
+          </table>
+        </div>
+        <p id="logs-status" class="status"></p>
+      </div>
+    </section>
+
+    <section id="tab-hotupdate" class="tab-panel" role="tabpanel">
+      <div class="card">
+        <h2>页面热更新</h2>
+        <p class="hint">将完整 HTML 原文以 text/plain 上传：POST /api/admin/page?version=v2。</p>
+        <div class="toolbar">
+          <label for="page-version">版本号</label>
+          <input id="page-version" type="text" value="v2" style="width:160px;">
+          <button type="button" id="upload-page" class="primary">上传页面</button>
+        </div>
+        <label for="page-html" style="display:block;margin-bottom:6px;color:var(--muted);">HTML 原文</label>
+        <textarea id="page-html" spellcheck="false" placeholder="在此粘贴点歌端完整 HTML 文本"></textarea>
+        <div class="toolbar" style="margin-top:12px;">
+          <span>返回 hash：</span>
+          <code id="page-hash" class="mono">-</code>
+          <span id="page-version-result" class="mono"></span>
+        </div>
+        <div class="notice">需将该 hash 写入点歌端 TRUSTED_HASHES 才会生效。</div>
+        <p id="page-status" class="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toasts" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const SERVER_ORIGIN = 'http://127.0.0.1:3000'; // 校内部署时改为服务器内网地址
+      const API_ORIGIN = location.protocol === 'file:' ? SERVER_ORIGIN : '';
+      var TOKEN_KEY = 'tsongs_admin_session';
+      var currentToken = '';
+      var tokenWarningShown = false;
+      var configState = {};
+
+      function $(id) { return document.getElementById(id); }
+
+      function pad(n) { return String(n).padStart(2, '0'); }
+
+      function todayString() {
+        var d = new Date();
+        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+      }
+
+      function readToken() {
+        if (location.protocol === 'file:') return currentToken;
+        try { return localStorage.getItem(TOKEN_KEY) || currentToken; } catch (e) { return currentToken; }
+      }
+
+      function saveToken(value) {
+        currentToken = value;
+        if (location.protocol === 'file:') return;
+        try {
+          if (value) localStorage.setItem(TOKEN_KEY, value);
+          else localStorage.removeItem(TOKEN_KEY);
+        } catch (e) {}
+      }
+
+      function clearToken() {
+        saveToken('');
+        $('admin-user').textContent = '未登录';
+      }
+
+      function showLogin(message) {
+        $('loginOverlay').classList.remove('hidden');
+        if (message) setStatus('login-status', message, 'warn');
+        setTimeout(function () { try { $('admin-password').focus(); } catch (e) {} }, 0);
+      }
+
+      function hideLogin() {
+        $('loginOverlay').classList.add('hidden');
+        setStatus('login-status', '');
+        $('admin-password').value = '';
+        $('admin-user').textContent = '管理员已登录';
+      }
+
+      function notify(message, type) {
+        var box = $('toasts');
+        var el = document.createElement('div');
+        el.className = 'toast ' + (type || 'ok');
+        el.textContent = message;
+        box.appendChild(el);
+        setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 4200);
+      }
+
+      function setStatus(id, message, type) {
+        var el = $(id);
+        if (!el) return;
+        el.textContent = message || '';
+        el.className = 'status' + (type ? ' ' + type : '');
+      }
+
+      function ok(message, statusId) {
+        notify(message, 'ok');
+        setStatus(statusId, message, 'ok');
+      }
+
+      function fail(err, statusId) {
+        var message = (err && err.message) ? err.message : String(err);
+        if (!(err && err.handled)) notify(message, 'error');
+        setStatus(statusId, message, 'error');
+      }
+
+      async function readErrorText(res) {
+        try {
+          var text = await res.text();
+          if (!text) return '';
+          try {
+            var obj = JSON.parse(text);
+            return obj.message || obj.error || obj.detail || '';
+          } catch (e) {
+            return text.slice(0, 200);
+          }
+        } catch (e) {
+          return '';
+        }
+      }
+
+      async function api(path, options) {
+        options = options || {};
+        var method = options.method || 'GET';
+        var headers = {};
+        var token = readToken();
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        if (options.headers) {
+          Object.keys(options.headers).forEach(function (k) { headers[k] = options.headers[k]; });
+        }
+        var payload;
+        if (options.body !== undefined && options.body !== null) {
+          if (typeof options.body === 'string') {
+            payload = options.body;
+          } else {
+            if (!headers['Content-Type']) headers['Content-Type'] = 'application/json;charset=UTF-8';
+            payload = JSON.stringify(options.body);
+          }
+        }
+        var res;
+        try {
+          res = await fetch(API_ORIGIN + path, { method: method, headers: headers, body: payload });
+        } catch (e) {
+          var netErr = new Error('网络请求失败：' + (e && e.message ? e.message : e));
+          throw netErr;
+        }
+        if (res.status === 401) {
+          clearToken();
+          showLogin('登录已失效，请重新输入管理密码');
+          if (!tokenWarningShown) {
+            notify('登录已失效，请重新输入管理密码', 'error');
+            tokenWarningShown = true;
+          }
+          var authErr = new Error('登录已失效（401）');
+          authErr.handled = true;
+          throw authErr;
+        }
+        if (!res.ok) {
+          var detail = await readErrorText(res);
+          throw new Error('请求失败（' + res.status + '）' + (detail ? '：' + detail : ''));
+        }
+        if (options.expect === 'blob') return await res.blob();
+        var raw = await res.text();
+        if (!raw) return {};
+        try { return JSON.parse(raw); } catch (e) { return {}; }
+      }
+
+      function text(value) {
+        return value === undefined || value === null ? '' : String(value);
+      }
+
+      function boolText(value) { return value ? '是' : '否'; }
+
+      function publishedText(value) {
+        if (value === true) return '已公示';
+        if (value === false || value === undefined || value === null) return '未公示';
+        return String(value);
+      }
+
+      function optionalDate(date) { return date ? { date: date } : {}; }
+
+      function toLocalInput(iso) {
+        if (!iso) return '';
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+          'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+      }
+
+      function fromLocalInput(value) {
+        if (!value) return '';
+        var d = new Date(value);
+        return isNaN(d.getTime()) ? '' : d.toISOString();
+      }
+
+      function clear(element) { element.replaceChildren(); }
+
+      function setEmptyState(tbody, colSpan, message) {
+        var tr = document.createElement('tr');
+        var td = document.createElement('td');
+        td.colSpan = colSpan;
+        td.className = 'empty';
+        td.textContent = message || '暂无数据';
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
+      }
+
+      function addCells(tr, values) {
+        values.forEach(function (value, index) {
+          var td = document.createElement('td');
+          if (index === 6 || index === 7) td.className = 'long';
+          td.textContent = text(value);
+          tr.appendChild(td);
+        });
+      }
+
+      async function loadOverview(silent) {
+        try {
+          var data = await api('/api/admin/overview');
+          $('ov-today').textContent = text(data.todayRequests);
+          $('ov-total').textContent = text(data.totalRequests);
+          $('ov-playlist').textContent = text(data.playlistCount);
+          $('ov-published').textContent = publishedText(data.published);
+          $('ov-phase').textContent = text(data.phase);
+          if (!silent) ok('概览已刷新', 'overview-status');
+          else setStatus('overview-status', '概览已加载', '');
+          return data;
+        } catch (e) {
+          fail(e, 'overview-status');
+          throw e;
+        }
+      }
+
+      async function loadStatusOptions() {
+        var data = await api('/api/admin/requests?date=&status=');
+        var current = $('request-status').value;
+        var statuses = [];
+        var seen = Object.create(null);
+        (data.items || []).forEach(function (item) {
+          var s = text(item.status);
+          if (s && !seen[s]) { seen[s] = 1; statuses.push(s); }
+        });
+        statuses.sort();
+        var select = $('request-status');
+        clear(select);
+        var all = document.createElement('option');
+        all.value = '';
+        all.textContent = '全部状态';
+        select.appendChild(all);
+        statuses.forEach(function (s) {
+          var opt = document.createElement('option');
+          opt.value = s;
+          opt.textContent = s;
+          select.appendChild(opt);
+        });
+        var found = false;
+        Array.prototype.forEach.call(select.options, function (opt) { if (opt.value === current) found = true; });
+        select.value = found ? current : '';
+        return data;
+      }
+
+      function renderRequests(items) {
+        var tbody = $('requests-body');
+        clear(tbody);
+        if (!items.length) {
+          setEmptyState(tbody, 16, '没有符合条件的点歌记录');
+          return;
+        }
+        items.forEach(function (item) {
+          var tr = document.createElement('tr');
+          addCells(tr, [
+            text(item.id), text(item.date), text(item.uid), text(item.songName), text(item.singer),
+            text(item.platform), text(item.target), text(item.blessing), text(item.source),
+            text(item.credit), text(item.submittedAt), text(item.status), boolText(item.adminPicked),
+            item.rank === undefined || item.rank === null ? '-' : text(item.rank),
+            text(item.weight)
+          ]);
+          var td = document.createElement('td');
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = '管理员选择';
+          btn.addEventListener('click', function () { manualSelect(item.id); });
+          td.appendChild(btn);
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+        });
+      }
+
+      async function loadRequests(silent) {
+        try {
+          var unfiltered = await loadStatusOptions();
+          var date = $('request-date').value.trim();
+          var status = $('request-status').value;
+          var data = unfiltered;
+          if (date || status) {
+            var params = new URLSearchParams();
+            params.set('date', date);
+            params.set('status', status);
+            data = await api('/api/admin/requests?' + params.toString());
+          }
+          var items = Array.isArray(data.items) ? data.items : [];
+          renderRequests(items);
+          if (!silent) ok('点歌记录已刷新，共 ' + items.length + ' 条', 'requests-status');
+          else setStatus('requests-status', '点歌记录已加载，共 ' + items.length + ' 条', '');
+          return data;
+        } catch (e) {
+          fail(e, 'requests-status');
+          throw e;
+        }
+      }
+
+      async function manualSelect(submissionId) {
+        try {
+          await api('/api/admin/playlist/manual', { method: 'POST', body: { submissionId: submissionId } });
+          ok('已标记管理员选择：#' + submissionId, 'requests-status');
+          await Promise.allSettled([loadRequests(true), loadPlaylist(true), loadOverview(true)]);
+        } catch (e) {
+          fail(e, 'requests-status');
+        }
+      }
+
+      function renderBlacklist(items) {
+        var tbody = $('blacklist-body');
+        clear(tbody);
+        if (!items.length) {
+          setEmptyState(tbody, 6, '黑名单为空');
+          return;
+        }
+        items.forEach(function (item) {
+          var tr = document.createElement('tr');
+          addCells(tr, [text(item.id), text(item.singer), text(item.name), text(item.norm), text(item.createdAt)]);
+          var td = document.createElement('td');
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'danger';
+          btn.textContent = '删除';
+          btn.addEventListener('click', function () { removeBlacklist(item.id); });
+          td.appendChild(btn);
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+        });
+      }
+
+      async function loadBlacklist(silent) {
+        try {
+          var data = await api('/api/admin/blacklist');
+          var items = Array.isArray(data.items) ? data.items : [];
+          renderBlacklist(items);
+          if (!silent) ok('黑名单已刷新，共 ' + items.length + ' 条', 'blacklist-status');
+          else setStatus('blacklist-status', '黑名单已加载，共 ' + items.length + ' 条', '');
+        } catch (e) {
+          fail(e, 'blacklist-status');
+          throw e;
+        }
+      }
+
+      async function addBlacklist() {
+        var singer = $('blacklist-singer').value.trim();
+        var name = $('blacklist-name').value.trim();
+        if (!singer || !name) {
+          fail(new Error('请填写歌手和歌曲名'), 'blacklist-status');
+          return;
+        }
+        try {
+          await api('/api/admin/blacklist', { method: 'POST', body: { singer: singer, name: name } });
+          ok('已加入黑名单：' + singer + ' - ' + name, 'blacklist-status');
+          $('blacklist-singer').value = '';
+          $('blacklist-name').value = '';
+          await loadBlacklist(true);
+        } catch (e) {
+          fail(e, 'blacklist-status');
+        }
+      }
+
+      async function removeBlacklist(id) {
+        try {
+          await api('/api/admin/blacklist?id=' + encodeURIComponent(text(id)), { method: 'DELETE' });
+          ok('已删除黑名单项 #' + id, 'blacklist-status');
+          await loadBlacklist(true);
+        } catch (e) {
+          fail(e, 'blacklist-status');
+        }
+      }
+
+      function addWindowRow(start, end) {
+        var row = document.createElement('div');
+        row.className = 'window-row';
+        var s = document.createElement('input');
+        s.type = 'time';
+        s.step = '60';
+        s.className = 'window-start';
+        s.value = start || '';
+        var e = document.createElement('input');
+        e.type = 'time';
+        e.step = '60';
+        e.className = 'window-end';
+        e.value = end || '';
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'danger';
+        del.textContent = '删除';
+        del.addEventListener('click', function () { if (row.parentNode) row.parentNode.removeChild(row); });
+        row.appendChild(s);
+        row.appendChild(e);
+        row.appendChild(del);
+        $('open-windows').appendChild(row);
+      }
+
+      function renderWindows(windows) {
+        var container = $('open-windows');
+        clear(container);
+        var list = Array.isArray(windows) && windows.length ? windows : [{ start: '', end: '' }];
+        list.forEach(function (w) { addWindowRow(w.start, w.end); });
+      }
+
+      function ensureSelectValue(select, value) {
+        if (!value) return;
+        var exists = false;
+        Array.prototype.forEach.call(select.options, function (opt) { if (opt.value === value) exists = true; });
+        if (!exists) {
+          var opt = document.createElement('option');
+          opt.value = value;
+          opt.textContent = value;
+          select.appendChild(opt);
+        }
+      }
+
+      function renderConfig(cfg) {
+        configState = cfg || {};
+        renderWindows(configState.openWindows);
+        $('config-deadline').value = toLocalInput(configState.deadline);
+        $('config-show-target').checked = !!configState.showTarget;
+        $('config-show-blessing').checked = !!configState.showBlessing;
+        $('config-allow-same').checked = !!configState.allowSameSong;
+        $('config-dev').checked = !!configState.devMode;
+        $('config-min').value = configState.minSongs === undefined ? '' : configState.minSongs;
+        $('config-max').value = configState.maxSongs === undefined ? '' : configState.maxSongs;
+        $('config-duration').value = configState.targetDurationSec === undefined ? '' : configState.targetDurationSec;
+        $('config-cookie').value = text(configState.cookie);
+        ensureSelectValue($('config-platform'), text(configState.musicPlatform));
+        $('config-platform').value = text(configState.musicPlatform) || 'mock';
+      }
+
+      async function loadConfig(silent) {
+        try {
+          var cfg = await api('/api/admin/config');
+          renderConfig(cfg);
+          if (!silent) ok('配置已刷新', 'config-status');
+          else setStatus('config-status', '配置已加载', '');
+        } catch (e) {
+          fail(e, 'config-status');
+          throw e;
+        }
+      }
+
+      function collectWindows() {
+        var result = [];
+        var rows = $('open-windows').querySelectorAll('.window-row');
+        Array.prototype.forEach.call(rows, function (row) {
+          var s = row.querySelector('.window-start').value.trim();
+          var e = row.querySelector('.window-end').value.trim();
+          if (!s && !e) return;
+          var re = /^([01]\d|2[0-3]):[0-5]\d$/;
+          if (!re.test(s) || !re.test(e)) throw new Error('开放时间段需为 HH:mm 格式');
+          if (s >= e) throw new Error('开放时间段结束时间必须晚于开始时间');
+          result.push({ start: s, end: e });
+        });
+        return result;
+      }
+
+      async function saveConfig(event) {
+        if (event) event.preventDefault();
+        try {
+          var minSongs = Number($('config-min').value);
+          var maxSongs = Number($('config-max').value);
+          var duration = Number($('config-duration').value);
+          if (!Number.isInteger(minSongs) || minSongs < 0) throw new Error('最少歌曲数必须为非负整数');
+          if (!Number.isInteger(maxSongs) || maxSongs < minSongs) throw new Error('最多歌曲数必须为不小于最少歌曲数的整数');
+          if (!Number.isFinite(duration) || duration <= 0) throw new Error('目标总时长必须为正数');
+          var payload = Object.assign({}, configState, {
+            openWindows: collectWindows(),
+            deadline: fromLocalInput($('config-deadline').value),
+            showTarget: $('config-show-target').checked,
+            showBlessing: $('config-show-blessing').checked,
+            allowSameSong: $('config-allow-same').checked,
+            devMode: $('config-dev').checked,
+            minSongs: minSongs,
+            maxSongs: maxSongs,
+            targetDurationSec: duration,
+            musicPlatform: $('config-platform').value,
+            cookie: $('config-cookie').value
+          });
+          var result = await api('/api/admin/config', { method: 'PUT', body: payload });
+          renderConfig(result.config || payload);
+          ok('配置已保存并刷新', 'config-status');
+        } catch (e) {
+          fail(e, 'config-status');
+        }
+      }
+
+      function formatMinutes(seconds) {
+        var value = (Number(seconds) || 0) / 60;
+        return Number.isInteger(value) ? String(value) : value.toFixed(1);
+      }
+
+      function renderPlaylist(data) {
+        var items = Array.isArray(data.items) ? data.items : [];
+        var totalSec = 0;
+        items.forEach(function (item) { totalSec += Number(item.durationSec) || 0; });
+        $('playlist-count').textContent = String(items.length);
+        $('playlist-minutes').textContent = formatMinutes(totalSec);
+        $('playlist-published').textContent = publishedText(data.published);
+        $('playlist-date-label').textContent = text(data.date || $('playlist-date').value);
+        var tbody = $('playlist-body');
+        clear(tbody);
+        if (!items.length) {
+          setEmptyState(tbody, 8, '当日暂无播放列表');
+          return;
+        }
+        items.forEach(function (item) {
+          var tr = document.createElement('tr');
+          var rankTd = document.createElement('td');
+          rankTd.textContent = item.rank === undefined || item.rank === null ? '-' : text(item.rank);
+          tr.appendChild(rankTd);
+          [
+            text(item.songName), text(item.singer), boolText(item.adminPicked), text(item.durationSec),
+            text(item.target), text(item.blessing), text(item.weight)
+          ].forEach(function (value, i) {
+            var td = document.createElement('td');
+            if (i === 5) td.className = 'long';
+            td.textContent = value;
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+      }
+
+      async function loadPlaylist(silent) {
+        try {
+          var date = $('playlist-date').value.trim();
+          var params = new URLSearchParams();
+          params.set('date', date);
+          var data = await api('/api/admin/playlist?' + params.toString());
+          renderPlaylist(data);
+          if (!silent) ok('播放列表已刷新', 'playlist-status');
+          else setStatus('playlist-status', '播放列表已加载', '');
+          return data;
+        } catch (e) {
+          fail(e, 'playlist-status');
+          throw e;
+        }
+      }
+
+      async function selectPlaylist() {
+        try {
+          var date = $('playlist-date').value.trim();
+          var body = optionalDate(date);
+          var result = await api('/api/admin/select', { method: 'POST', body: body });
+          if (result && result.date) $('playlist-date').value = result.date;
+          ok('重新抽歌完成', 'playlist-status');
+          await Promise.allSettled([loadPlaylist(true), loadOverview(true), loadRequests(true)]);
+        } catch (e) {
+          fail(e, 'playlist-status');
+        }
+      }
+
+      async function publishPlaylist() {
+        try {
+          var date = $('playlist-date').value.trim();
+          await api('/api/admin/publish', { method: 'POST', body: optionalDate(date) });
+          ok('已公示今日结果', 'playlist-status');
+          await Promise.allSettled([loadPlaylist(true), loadOverview(true)]);
+        } catch (e) {
+          fail(e, 'playlist-status');
+        }
+      }
+
+      async function downloadSongs() {
+        var date = $('playlist-date').value.trim() || todayString();
+        try {
+          var params = new URLSearchParams();
+          params.set('date', date);
+          var blob = await api('/api/admin/download?' + params.toString(), { expect: 'blob' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'TSongsSXZ-' + date + '.zip';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          ok('已开始下载：TSongsSXZ-' + date + '.zip', 'playlist-status');
+        } catch (e) {
+          fail(e, 'playlist-status');
+        }
+      }
+
+      function renderLogs(items) {
+        var tbody = $('logs-body');
+        clear(tbody);
+        if (!items.length) {
+          setEmptyState(tbody, 6, '暂无操作日志');
+          return;
+        }
+        items.forEach(function (item) {
+          var tr = document.createElement('tr');
+          var values = [item.id, item.ts, item.actor, item.action, item.detail, item.ip];
+          values.forEach(function (value, index) {
+            var td = document.createElement('td');
+            if (index === 4) td.className = 'long';
+            td.textContent = text(value);
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+      }
+
+      async function loadLogs(silent) {
+        try {
+          var limit = Number($('logs-limit').value);
+          if (!Number.isInteger(limit) || limit < 1) limit = 200;
+          var data = await api('/api/admin/logs?limit=' + encodeURIComponent(limit));
+          var items = Array.isArray(data.items) ? data.items : [];
+          renderLogs(items);
+          if (!silent) ok('日志已刷新，共 ' + items.length + ' 条', 'logs-status');
+          else setStatus('logs-status', '日志已加载，共 ' + items.length + ' 条', '');
+        } catch (e) {
+          fail(e, 'logs-status');
+          throw e;
+        }
+      }
+
+      async function uploadPage() {
+        var version = $('page-version').value.trim();
+        var html = $('page-html').value;
+        if (!version) {
+          fail(new Error('请填写版本号'), 'page-status');
+          return;
+        }
+        if (!html) {
+          fail(new Error('请粘贴要上传的 HTML 文本'), 'page-status');
+          return;
+        }
+        try {
+          var result = await api('/api/admin/page?version=' + encodeURIComponent(version), {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: html
+          });
+          $('page-hash').textContent = text(result.hash || '-');
+          $('page-version-result').textContent = result.version ? ('版本：' + text(result.version)) : '';
+          ok('页面上传成功；需将该 hash 写入点歌端 TRUSTED_HASHES 才会生效', 'page-status');
+        } catch (e) {
+          fail(e, 'page-status');
+        }
+      }
+
+      async function login() {
+        var password = $('admin-password').value;
+        if (!password) {
+          setStatus('login-status', '请输入管理密码', 'warn');
+          return;
+        }
+        setStatus('login-status', '正在登录...', '');
+        try {
+          var res = await fetch(API_ORIGIN + '/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json;charset=UTF-8' },
+            body: JSON.stringify({ password: password })
+          });
+          var raw = await res.text();
+          var data = {};
+          try { data = raw ? JSON.parse(raw) : {}; } catch (e) {}
+          if (!res.ok) throw new Error(data.error || ('登录失败（' + res.status + '）'));
+          if (!data.token) throw new Error('登录响应缺少 token');
+          saveToken(data.token);
+          tokenWarningShown = false;
+          hideLogin();
+          notify('登录成功', 'ok');
+          loadAll(true);
+        } catch (err) {
+          setStatus('login-status', err && err.message ? err.message : '登录失败', 'error');
+        }
+      }
+
+      function logout() {
+        clearToken();
+        tokenWarningShown = false;
+        showLogin('已退出登录');
+      }
+
+      function loadAll(silent) {
+        return Promise.allSettled([
+          loadOverview(silent), loadRequests(silent), loadBlacklist(silent),
+          loadConfig(silent), loadPlaylist(silent), loadLogs(silent)
+        ]);
+      }
+
+      function bindEvents() {
+        document.querySelectorAll('.tab-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var name = btn.getAttribute('data-tab');
+            document.querySelectorAll('.tab-btn').forEach(function (b) {
+              var active = b === btn;
+              b.classList.toggle('active', active);
+              b.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+            document.querySelectorAll('.tab-panel').forEach(function (panel) {
+              panel.classList.toggle('active', panel.id === 'tab-' + name);
+            });
+          });
+        });
+
+        $('login-btn').addEventListener('click', login);
+        $('logout-btn').addEventListener('click', logout);
+        $('admin-password').addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); login(); }
+        });
+
+        $('refresh-overview').addEventListener('click', function () { loadOverview(false).catch(function () {}); });
+        $('refresh-requests').addEventListener('click', function () { loadRequests(false).catch(function () {}); });
+        $('add-blacklist').addEventListener('click', addBlacklist);
+        $('refresh-blacklist').addEventListener('click', function () { loadBlacklist(false).catch(function () {}); });
+        $('add-window').addEventListener('click', function () { addWindowRow('', ''); });
+        $('config-form').addEventListener('submit', saveConfig);
+        $('reload-config').addEventListener('click', function () { loadConfig(false).catch(function () {}); });
+        $('select-playlist').addEventListener('click', selectPlaylist);
+        $('publish-playlist').addEventListener('click', publishPlaylist);
+        $('download-songs').addEventListener('click', downloadSongs);
+        $('refresh-playlist').addEventListener('click', function () { loadPlaylist(false).catch(function () {}); });
+        $('refresh-logs').addEventListener('click', function () { loadLogs(false).catch(function () {}); });
+        $('upload-page').addEventListener('click', uploadPage);
+      }
+
+      function init() {
+        var d = todayString();
+        $('request-date').value = d;
+        $('playlist-date').value = d;
+        bindEvents();
+        if (readToken()) {
+          hideLogin();
+          loadAll(true);
+        } else {
+          showLogin('');
+          ['overview-status', 'requests-status', 'blacklist-status', 'config-status',
+           'playlist-status', 'logs-status', 'page-status'].forEach(function (id) {
+            setStatus(id, '请先登录', 'warn');
+          });
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
