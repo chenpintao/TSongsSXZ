@@ -1,0 +1,88 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { mkdtemp, rm } = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { once } = require('node:events');
+const { seal, open } = require('../server/transport');
+
+test('isolated API flow: encrypted request, selection, publication, notices and queue', { timeout: 25000 }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tsongs-e2e-'));
+  const child = spawn(process.execPath, ['server/index.js'], {
+    cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, PORT: '0', HOST: '127.0.0.1', DEV_MODE: '1',
+      TSONGS_DB: path.join(dir, 'test.db'), TSONGS_DOWNLOAD_DIR: path.join(dir, 'audio'),
+      TSONGS_MASTER_KEY: crypto.randomBytes(32).toString('hex'), ADMIN_PASSWORD: 'e2e-password',
+      SESSION_SECRET: crypto.randomBytes(32).toString('hex'), IDENTITY_SECRET: crypto.randomBytes(32).toString('hex') },
+  });
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  try {
+    const base = await new Promise((resolve, reject) => {
+      let output = '';
+      const timer = setTimeout(() => reject(new Error('Server startup timeout: ' + stderr)), 8000);
+      child.once('error', err => { clearTimeout(timer); reject(err); });
+      child.once('exit', () => { clearTimeout(timer); reject(new Error('Server exited: ' + stderr)); });
+      child.stdout.on('data', chunk => {
+        output += chunk;
+        const match = output.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
+        if (match) { clearTimeout(timer); resolve(match[1]); }
+      });
+    });
+    async function api(route, { method = 'GET', body, token, uid } = {}) {
+      const headers = { 'content-type': 'application/json' };
+      if (token) { headers.authorization = 'Bearer ' + token; headers['X-TSongs-Enc'] = '1'; }
+      const response = await fetch(base + route, { method, headers,
+        body: body === undefined ? undefined : JSON.stringify(token ? seal(body, token, uid) : body) });
+      let data = await response.json();
+      if (data.__enc) data = open(data, token, uid);
+      assert.equal(response.status, 200, route + ': ' + JSON.stringify(data));
+      return data;
+    }
+    const challenge = await api('/api/admin/challenge');
+    const verifier = crypto.pbkdf2Sync('e2e-password', Buffer.from(challenge.salt, 'base64'), challenge.iterations, 32, 'sha256');
+    const proof = crypto.createHmac('sha256', verifier).update(challenge.challenge).digest('base64url');
+    const login = await api('/api/admin/login', { method: 'POST', body: { challengeId: challenge.challengeId, proof } });
+    const admin = { token: login.token, uid: 'admin' };
+    await api('/api/admin/config', { ...admin, method: 'PUT', body: { config: {
+      musicPlatform: 'mock', openWindows: [{ start: '00:00', end: '23:59' }],
+      sessionRollover: '00:00', deadline: '23:59', dailySongs: 1,
+    } } });
+    const identity = await api('/api/dev/identity?uid=E2E001');
+    const session = await api('/api/session', { method: 'POST', body: identity });
+    const user = { token: session.token, uid: 'E2E001' };
+    const found = await api('/api/music/search?q=' + encodeURIComponent('晴天'), user);
+    const submitted = await api('/api/songs', { ...user, method: 'POST', body: { song: found.items[0], target: '同学', blessing: '' } });
+    assert.ok(submitted.id);
+    const requests = await api('/api/admin/requests', admin);
+    assert.equal(requests.items.length, 1);
+    assert.equal(requests.items[0].downloadOk, null);
+    const selected = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: 'e2e-seed' } });
+    assert.equal(selected.items.length, 1);
+    await api('/api/admin/publish', { ...admin, method: 'POST', body: {} });
+    const published = await api('/api/results');
+    assert.equal(published.published, true);
+    assert.equal(published.items.length, 1);
+    const notice = await api('/api/admin/notices', { ...admin, method: 'POST', body: { title: '测试', content: '**点歌** $x^2$', enabled: true } });
+    const notices = await api('/api/notices');
+    assert.match(notices.items[0].html, /katex/);
+    await api('/api/admin/notices/' + notice.item.id, { ...admin, method: 'DELETE' });
+    const blocked = await api('/api/admin/blacklist', { ...admin, method: 'POST', body: { singer: '周杰伦', name: '晴天' } });
+    const excluded = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: 'e2e-seed' } });
+    assert.equal(excluded.items.length, 0);
+    await api('/api/admin/blacklist/' + blocked.id, { ...admin, method: 'DELETE' });
+    await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: 'e2e-seed' } });
+    await api('/api/admin/downloads/enqueue', { ...admin, method: 'POST', body: {} });
+    const queue = await api('/api/admin/downloads', admin);
+    assert.equal(queue.items.length, 1);
+    const history = await api('/api/admin/history', admin);
+    assert.equal(history.dates.length, 1);
+    await api('/api/admin/logs/verify', admin);
+  } finally {
+    if (child.exitCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; }
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

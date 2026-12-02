@@ -1,134 +1,109 @@
-# TSongsSXZ 校园点歌平台（MVP）
+# TSongsSXZ 2.0 校园点歌平台
 
-一个可运行的校园点歌平台原型，包含：
+Node.js + Express + SQLite 校园点歌服务，提供三步点歌页面和管理控制台。
 
-- **点歌端**：单文件 HTML，适配校园平板 WebView，支持身份桥接、歌曲搜索/选择、对象与祝福语提交、风控校验、状态页与今日结果公示。
-- **管理端**：单文件 HTML，查看点歌记录、黑名单、开放时段/截止时间、音乐平台与 cookie、播放列表、日志、页面热更新。
-- **后端**：Node.js + Express + SQLite（`node:sqlite`，无需额外原生依赖），提供加权随机抽歌、自动下载测试、定时抽歌与公示、ZIP 打包下载。
-- **抽歌算法**：按 `sort.txt` 实现关键词权重、信用度、新鲜度、同歌惩罚、管理员选择、8–9 首/约 20 分钟约束。
+- 点歌端：点给谁 → 搜歌与黑名单查询 → 祝福确认；公告支持 Markdown 和 LaTeX。
+- 管理端：点歌列表、今日播放、历史记录、歌曲黑名单、设置；侧栏支持折叠与移动端抽屉。
+- 排播：按 `sort.txt` 加权，固定种子可复现，每日数量由 `dailySongs` 控制，管理员加入曲目优先。
+- 下载：持久任务队列、重试、断点续传、自动换源、文件名模板、单曲与 ZIP 导出。
+- 运维：配置迁移、审计日志哈希链、日志清理、页面哈希校验和 GitHub Release 更新。
 
-## 快速启动
+## 启动
 
-```bash
-npm install
-npm start
+需要支持 `node:sqlite` 的 Node.js（package.json 要求 >=22.5.0；本项目测试使用 Node.js 24）。
+
+```powershell
+npm.cmd ci
+$env:DEV_MODE='1'
+npm.cmd run build:page
+npm.cmd start
 ```
 
-- 点歌端：<http://127.0.0.1:3000/song.html>
-- 管理端：<http://127.0.0.1:3000/admin.html>
-- 管理端使用**密码登录**，默认密码：`admin123`（启动日志会打印，生产请设置 `ADMIN_PASSWORD`）
-- 旧版 `X-Admin-Token` 仍保留给脚本调用，默认 token：`tsongs-admin-2026`
+点歌端为 `http://127.0.0.1:3000/song.html`，管理端为 `http://127.0.0.1:3000/admin.html`。
+Windows 也可使用 `start.bat` / `start-dev.bat`；服务启动后可打开 `web/song.html` 或 `web/admin.html`。
 
-开发调试（服务端开启开发模式后，点歌端不再校验 WebView，普通浏览器可直接打开，并使用假身份）：
-
-```bash
-DEV_MODE=1 npm start
-```
-
-然后打开：<http://127.0.0.1:3000/song.html>，无需 `?dev=1`；可用 `?uid=DEV002` 指定测试身份。
-
-> Windows PowerShell 设置环境变量示例：
-> `$env:DEV_MODE='1'; npm start`
+初次初始化的管理密码默认是 `admin123`，也可通过 `ADMIN_PASSWORD` 设置。数据库创建后，修改密码请使用管理端的安全设置；重新设置环境变量不会覆盖已有认证记录。
+开发模式提供模拟身份，仅供本地测试；部署时关闭 `DEV_MODE` 并配置 WebView 身份桥接。
 
 ## 环境变量
 
-### 双击 HTML 使用
+| 变量 | 用途 |
+| --- | --- |
+| `PORT` / `HOST` | 默认 `3000` / `0.0.0.0` |
+| `SERVER_ORIGIN` | 服务地址；入口文件中的地址也需按部署环境配置 |
+| `TSONGS_DB` | 默认 `data/tsongs.db` |
+| `TSONGS_MASTER_KEY` | 32 字节密钥的 hex/base64；未设置时生成 `data/master.key` |
+| `ADMIN_PASSWORD` | 首次初始化管理密码 |
+| `IDENTITY_SECRET` / `SESSION_SECRET` | 身份与会话签名密钥，部署时设置独立随机值 |
+| `ADMIN_TOKEN` | 可选的旧脚本管理凭据，默认不启用 |
+| `DEV_MODE` / `VERIFY_IDENTITY` | 开发模式默认关闭，身份校验默认开启 |
+| `TRUST_PROXY` | 仅在可信反向代理后设为 `1` |
+| `TSONGS_DOWNLOAD_DIR` | 下载目录 |
+| `MUSIC_API_BASE_URL` | 可选兼容音乐接口 |
+| `GO_MUSIC_DL_BASE_URL` / `GO_MUSIC_DL_TOKEN` | 可选下载服务适配入口 |
+| `UPDATE_REPO` / `GITHUB_TOKEN` | 更新仓库 `owner/repo` / GitHub API 访问凭据 |
+| `AUTO_RESTART` | 更新后自动重启开关 |
 
-Windows 下先双击项目根目录的 `start.bat` 启动后端；如果要用普通浏览器测试点歌，双击 `start-dev.bat`（启用模拟身份，仅用于本地测试）。建议安装 Node.js 24 LTS，缺少项目依赖时脚本会自动安装。使用期间保持启动窗口打开，按 `Ctrl+C` 停止服务。
+数据库、主密钥、下载、更新暂存与备份均属于运行数据，`data/` 不提交 Git。备份时保留数据库与其对应主密钥；丢失密钥将无法恢复加密字段。
 
-先启动后端，再双击 `web/song.html`（点歌端）或 `web/admin.html`（管理端），不必输入网址。两个文件都只是入口，完整 HTML 和内嵌 CSS 由服务器提供。点歌入口拉取并校验页面后在当前窗口加载，管理入口直接跳转到服务端页面。普通浏览器打开点歌端需要启用开发模式。
+## 时段、排播与黑名单
 
-入口固定使用 `http://127.0.0.1:3000`，因此后端必须在打开文件的同一台设备上运行。
+时间使用服务器本地时区。`sessionRollover` 默认 `05:00`，此前仍归属前一服务日。
+例如开放窗口 `22:00-02:00`、截止 `01:30`，表示次日凌晨截止；不接受 `24:00`。
+管理员可设置每日点歌次数、每日抽歌数量、暂停、下一次开放时间、对象与祝福的公开开关。
 
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `PORT` | `3000` | 服务端口 |
-| `SERVER_ORIGIN` | `http://127.0.0.1:3000` | 点歌端硬编码的内网地址，部署时改为实际 IP |
-| `ADMIN_TOKEN` | `tsongs-admin-2026` | 兼容脚本的旧版管理 token |
-| `ADMIN_PASSWORD` | `admin123` | 管理端登录密码 |
-| `IDENTITY_SECRET` | `tsongs-identity-dev-secret` | 与平板身份签名共享密钥 |
-| `SESSION_SECRET` | `tsongs-session-dev-secret` | 会话 token 签名密钥 |
-| `DEV_MODE` | `0` | 为 `1` 时允许 `?dev=1` 假身份，并提供 `/api/dev/identity` |
-| `VERIFY_IDENTITY` | `1` | 为 `0` 时跳过平板身份签名校验（仅调试） |
-| `TSONGS_DB` | `data/tsongs.db` | SQLite 文件路径 |
+关键词、信用度、新鲜度与同歌惩罚构成权重；`天天开心` 保留低权重。固定种子和相同候选输入产生一致抽选结果。
+抽选读取完整服务日候选集，不受管理列表分页上限影响；黑名单按歌手与歌名规范化匹配，不依赖来源平台。
+截止后自动发布并加入下载队列；手动提前发布的歌单在截止后也会加入下载队列。
+点歌人身份不展示在管理列表和公开歌单中。
 
-## 在线音乐源
+## 音乐与下载
 
-音乐源适配器内置于 TSongsSXZ，不依赖 NovaCore 或 Python。直接运行 `start.bat` 或 `start-dev.bat` 即可。在线音乐仍需联网，部分下载依赖第三方接口；JOOX 需自行设置 `JOOX_TOKEN`。如需使用已有的兼容代理，可选配：
+默认 `mock` 曲库用于本地测试，输出占位音频；它不能证明真实平台下载可用。
+在线源包含网易云、QQ、酷我、酷狗和 JOOX，按管理端设置保存各源 cookie/token。
+真实取流取决于上游接口、凭据和可用内容。预检失败允许提交，由管理员处理。
+
+下载模板默认 `{name} - {artist}`。队列持久保存状态，重启后恢复未完成任务；失败可重试、取消或删除。
+ZIP 包含音频、`manifest.json`、`playlist.m3u`、`songs.csv`；失败时另附 `errors.json`。
+本实现借鉴 go-music-dl 的队列和下载流程，不将第三方服务配置等同于完整协议兼容认证。
+
+## 公告
+
+管理端可创建、编辑、置顶、停用和删除公告。Markdown 和 KaTeX 在服务端渲染，经允许列表清洗后返回。
+链接限制协议，脚本和事件属性不进入渲染结果。使用 `$...$` 或 `$$...$$` 编写公式。
+
+## 认证、存储与传输边界
+
+管理登录采用一次性 challenge、随机盐、PBKDF2-SHA256（210000 轮）和 HMAC proof；不提交明文密码。
+修改密码后旧管理会话失效。身份、对象、祝福、认证 verifier、音乐源凭据等字段使用 AES-256-GCM 加密；数据库并非整文件加密，歌曲元数据和部分日志字段仍可读。
+审计日志批量写入并连接哈希链，支持校验与保留期限清理；哈希链不等同于外部不可变审计存储。
+
+API 信封使用会话 token 和身份 id 派生密钥，JSON 按大小选择 gzip，再用 ChaCha20 和 HMAC 保护。
+这不能替代 HTTPS：会话令牌和页面若通过未认证的 HTTP 传输，应用层加密无法独立保证抗中间人攻击。正式部署须通过受信任的 HTTPS 或等效安全通道提供页面和 API。
+
+## 构建入口与页面更新
 
 ```powershell
-$env:MUSIC_API_BASE_URL = 'http://127.0.0.1:8000/__nova__/api/music'
-.\start-dev.bat
+npm.cmd run build:page
 ```
 
-在管理端的配置里选择网易云、QQ 音乐、酷我、酷狗或 JOOX 并保存。不接上游时请选择「模拟曲库」。点歌提交时检查音频能否下载，管理端导出 ZIP 时按歌曲原来源取音频；失败曲目列在 `download-errors.txt`。没有加入试听或歌词功能。
+构建读取 `views/song.html`，生成规范化 SHA-256，写入 v2 可信表及数据库活动页面，再更新 `web/song.html` 的完整页面哈希。
+入口的校验组件由构建内嵌，不在验证页面前从 HTTP 下载执行。修改页面或校验组件后重新构建，并分发新的入口。
+哈希白名单不会自动信任未知页面；管理端上传热更新页面后仍需同步可信入口。
+浏览器代码面向 Chrome 99/WebView，实际设备兼容性仍需部署前验证。
 
-## 构建点歌端可信哈希
+## 服务更新
 
-点歌端只接受通过可信哈希校验的页面。修改服务端模板 `views/song.html` 后执行：
+在管理端启用更新并填写 GitHub 仓库。更新器查询 Release、暂存 ZIP/tar.gz、备份代码，然后覆盖允许的代码目录；数据目录保留，数据库在启动时迁移。
+如 Release 提供 `<压缩包文件名>.sha256`，更新时校验其摘要。发布包应包含 `server/index.js`、页面与 package 文件。
+当前更新机制需要进程重启，不承诺零停机；新增依赖的安装和完整自动回滚尚需部署流程配合。自动更新默认关闭。
 
-```bash
-npm run build:page
+## 验证
+
+```powershell
+npm.cmd test
 ```
 
-脚本会计算规范化 HTML 的 SHA-256，写入 `TRUSTED_HASHES`，更新数据库中的活动页面，并刷新 `web/song.html` 的入口校验值。已经发出的点歌入口文件需要同步替换。
-
-规范化规则：将 `const TRUSTED_HASHES = {...};` 替换为空对象后再计算哈希，避免自引用。
-
-## 主要接口
-
-### 点歌端
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/status` | 点歌进行中 / 暂停 / 今日结果 / 黑名单公示 |
-| GET | `/api/latest-page?version=v1` | 拉取最新单 HTML 与 SHA-256 校验值 |
-| GET | `/api/dev/identity?uid=DEV001` | 开发模式假身份 |
-| POST | `/api/session` | 校验平板身份签名，签发会话 token |
-| GET | `/api/music/search?q=` | 歌曲搜索（缓存 5 分钟，禁止歌词搜索） |
-| POST | `/api/songs` | 提交点歌（每日 2 次、下载测试、风控） |
-| GET | `/api/results` | 今日公示结果，不显示点歌来源 |
-
-### 管理端（先用密码登录，后续请求带 `Authorization: Bearer <token>`；旧版 `X-Admin-Token` 仍兼容）
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/api/admin/login` | 密码登录，返回 8 小时有效的管理 token |
-| GET | `/api/admin/overview` | 概览统计 |
-| GET | `/api/admin/requests` | 点歌记录 |
-| GET/POST/DELETE | `/api/admin/blacklist` | 黑名单管理（singer + name） |
-| GET/PUT | `/api/admin/config` | 配置管理 |
-| GET | `/api/admin/playlist` | 当日播放列表 |
-| POST | `/api/admin/select` | 执行加权抽歌 |
-| POST | `/api/admin/publish` | 公示今日结果 |
-| POST | `/api/admin/playlist/manual` | 标记管理员选择 |
-| GET | `/api/admin/download` | 下载当日歌曲 ZIP |
-| GET | `/api/admin/logs` | 操作日志 |
-| POST | `/api/admin/page?version=v2` | 上传热更新 HTML（需同步可信哈希） |
-
-## 抽歌逻辑说明
-
-1. 先排除黑名单（`singer + name` 规范化匹配）。
-2. 关键词权重 `K`：正向词加分、负向词扣分、具体性 `L` 加 0.2，裁剪到 `[0,3]`；命中排除词或负向和 ≥1.5 时 `K=0`。
-   - 产品特殊要求：祝福语为“天天开心”时 `K` 被压到 `0.05`，优先级最低但不完全剔除。
-3. 信用度 `C = clamp(1 + (credit-80)/50, 0.2, 2) × srcCredit`；`credit < 60` 或来源信用为 0 时剔除。
-4. 新鲜度 `F = max(0.2, exp(-小时差 / 72))`。
-5. 同歌惩罚 `D = 1 / (1 + 0.5m)`，`m` 为同歌名其他未抽条目数。
-6. `W = K × C × F × D`，`W ≤ 0` 剔除。
-7. 管理员手工选择先入列，再按 `W` 轮盘赌抽歌；每次抽中后同歌名条目权重乘以 `0.25`，若配置不允许同歌重复则直接置 0。
-8. 达到 `maxSongs`（默认 9）或已抽至少 `minSongs`（默认 8）且总时长达到目标时长 90%（默认 20 分钟 × 0.9）后停止。
-
-## 安全与内网注意事项
-
-- 点歌端默认强制 WebView 环境；仅当服务端处于开发模式时跳过 WebView 校验，方便普通浏览器调试。身份由 JSBridge 提供（开发模式可用假身份），后端校验 HMAC 签名后签发短期会话 token。
-- 所有操作写 SQLite 日志；管理端 token、身份密钥、会话密钥均来自环境变量。
-- 内网无 HTTPS：点歌端内置可信哈希白名单，热更新必须同时通过“返回哈希一致”和“哈希在白名单中”双重校验，否则进入 error 页面。
-- 音乐平台 API 与会员 cookie 由管理端配置；MVP 使用内置 mock 曲库与占位音频文件，真实平台适配器接入点在 `server/music.js`。
-- 服务端在截止后定时自动抽歌并公示，也可在管理端手动执行。
-- 生产部署前请替换所有默认密钥、修改点歌端硬编码 IP，并将真实音乐平台适配器接入 `music.search` / `music.downloadBuffer`。
-
-## 测试
-
-```bash
-npm test
-```
+测试包括加权抽歌、旧库迁移、跨夜服务日、加密传输、完整候选读取及隔离数据库的 API 端到端流程。
+端到端测试使用随机会话密钥和 mock 音乐，覆盖登录、加密点歌、发布、公告、黑名单、历史和下载入队。
+4000 并发是性能目标，尚未通过低配置硬件压测验收；SQLite 写入和部分加密/压缩操作仍为同步调用。

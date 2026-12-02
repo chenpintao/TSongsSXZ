@@ -1,6 +1,6 @@
 {
   "name": "tsongssxz",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "校园点歌平台 TSongsSXZ - 点歌端/管理端/加权抽歌 MVP",
   "main": "server/index.js",
@@ -14,6 +14,9 @@
     "node": ">=22.5.0"
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "katex": "^0.16.22",
+    "marked": "^15.0.7",
+    "sanitize-html": "^2.14.0"
   }
 }

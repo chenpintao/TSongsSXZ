@@ -45,39 +45,60 @@ function validateQuery(query) {
 
 const remote = require('./music-source');
 
-async function search(query) {
+async function search(query, { platforms = null, all = false } = {}) {
   const v = validateQuery(query);
   if (!v.ok) return { ok: false, error: v.error };
   const cfg = getConfig();
-  const key = `music:search:${cfg.musicPlatform}:${normalizeText(v.q)}`;
+  const target = all ? 'all' : (Array.isArray(platforms) && platforms.length ? platforms.join(',') : cfg.musicPlatform);
+  const key = `music:search:v2:${target}:${normalizeText(v.q)}`;
   const cached = cacheGet(key);
   if (cached) return { ok: true, items: cached, cached: true };
 
-  let items;
+  let items = [];
+  let errors = [];
   try {
-    if (cfg.musicPlatform === 'mock') items = searchMock(v.q);
-    else if (!remote.sources.includes(cfg.musicPlatform)) {
-      return { ok: false, status: 503, error: '音乐源未配置，请联系管理员' };
-    } else items = await remote.search(cfg.musicPlatform, v.q);
+    if (!all && (target === 'mock' || target === 'all')) {
+      items = searchMock(v.q, 20);
+    } else if (all) {
+      const list = remote.sources;
+      const [mockItems, remoteResult] = await Promise.all([
+        Promise.resolve(searchMock(v.q, 8)),
+        remote.searchAll(v.q, { platforms: list, limit: 40 }).catch((err) => ({ items: [], errors: [{ platform: 'all', error: err.message }] })),
+      ]);
+      items = [...mockItems, ...remoteResult.items];
+      errors = remoteResult.errors;
+    } else {
+      items = await remote.search(target, v.q);
+    }
   } catch {
     return { ok: false, status: 502, error: '音乐源暂不可用，请稍后再试' };
   }
-  cacheSet(key, items, 5 * 60 * 1000);
-  return { ok: true, items, cached: false };
+  cacheSet(key, items, 3 * 60 * 1000);
+  return { ok: true, items, errors, cached: false };
+}
+
+/** 确认点歌前预取：只探测能否取流，不把整首歌读进内存。 */
+async function precheck(song) {
+  if (!song || !song.id) return { ok: false, error: '歌曲信息缺失' };
+  const platform = song.platform || getConfig().musicPlatform;
+  if (platform === 'mock') {
+    if (String(song.id).includes('BAD')) return { ok: false, error: '该歌曲无法下载，请更换歌曲' };
+    return { ok: true, ext: 'mp3', previewOnly: false };
+  }
+  const result = await remote.inspect(platform, song.id);
+  if (!result.ok) return { ok: false, error: '该歌曲暂时无法取流，可先提交，管理员会手动处理' };
+  return { ok: true, ext: result.ext, previewOnly: result.previewOnly };
 }
 
 async function testDownload(song) {
-  if (song?.platform && song.platform !== getConfig().musicPlatform) {
-    return { ok: false, error: '音乐源已切换，请重新搜索' };
-  }
-  return downloadBuffer({ ...song, platform: song?.platform || getConfig().musicPlatform });
+  return precheck(song);
 }
 
 async function downloadBuffer(song) {
   if (!song || !song.id) return { ok: false, error: '歌曲信息缺失' };
   const name = `${song.singer} - ${song.name}`.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
   if (song.platform !== 'mock') {
-    if (!remote.sources.includes(song.platform) || !/^[\w-]{1,180}$/.test(String(song.id))) {
+    if (!remote.sources.includes(song.platform) || !remote.safeId(song.id)) {
       return { ok: false, error: '音乐源或歌曲编号无效' };
     }
     try {
@@ -88,7 +109,6 @@ async function downloadBuffer(song) {
     }
   }
   if (String(song.id).includes('BAD')) return { ok: false, error: '下载测试失败，请更换歌曲' };
-  // MVP 生成一段可下载的占位 MP3 帧数据；接入真实平台后替换为上游响应 buffer。
   const header = Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00TSongsSXZ mock audio', 'binary');
   const frame = Buffer.alloc(4096, 0x00);
   return { ok: true, filename: `${name}.mp3`, buffer: Buffer.concat([header, frame]) };
@@ -99,6 +119,7 @@ module.exports = {
   searchMock,
   validateQuery,
   search,
+  precheck,
   testDownload,
   downloadBuffer,
 };

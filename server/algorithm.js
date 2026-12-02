@@ -22,11 +22,38 @@ function freshnessWeight(submittedAt, now) {
   return Math.max(0.2, Math.exp(-Math.max(0, hours) / 72));
 }
 
+/** 确定性 PRNG：同一种子必然抽出同一份歌单，便于事后复现/打包。 */
+function mulberry32(seed) {
+  let a = typeof seed === 'number' ? seed >>> 0 : hashSeed(String(seed || ''));
+  return function random() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashSeed(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function field(row, camel, snake, fallback = '') {
+  const value = row[camel] !== undefined ? row[camel] : row[snake];
+  return value === undefined || value === null ? fallback : value;
+}
+
 function computeCandidate(row, now, mByName) {
-  const kw = computeK(row.target, row.blessing);
-  const C = creditWeight(row.credit, row.src_credit);
-  const F = freshnessWeight(row.submitted_at, now);
-  const m = mByName.get(songKey(row.song_name)) || 0;
+  const kw = computeK(field(row, 'target', 'target'), field(row, 'blessing', 'blessing'));
+  const C = creditWeight(field(row, 'credit', 'credit', 80), field(row, 'srcCredit', 'src_credit', 1));
+  const F = freshnessWeight(field(row, 'submittedAt', 'submitted_at', Date.now()), now);
+  const name = field(row, 'songName', 'song_name');
+  const m = mByName.get(songKey(name)) || 0;
   const D = 1 / (1 + 0.5 * m);
   const W = kw.K * C * F * D;
   return {
@@ -45,9 +72,10 @@ function computeCandidate(row, now, mByName) {
 /**
  * 按 sort.txt 规则进行加权随机抽歌。
  * @param {object} options
- * @param {Array} options.submissions 当日候选记录（数据库行）
+ * @param {Array} options.submissions 当日候选记录（db.listSubmissions 的 camelCase 行）
  * @param {object} options.config 管理端配置
  * @param {Date} [options.now]
+ * @param {string|number} [options.seed] 随机种子；提供后结果可复现
  * @param {Function} [options.random] 返回 [0,1)，便于测试注入
  * @param {Function} [options.isBlacklisted] (singer,name)=>boolean
  */
@@ -55,19 +83,20 @@ function selectPlaylist({
   submissions = [],
   config = {},
   now = new Date(),
-  random = Math.random,
+  seed = '',
+  random = null,
   isBlacklisted = () => false,
 } = {}) {
-  const minSongs = Math.max(1, Number(config.minSongs) || 8);
-  const maxSongs = Math.max(minSongs, Number(config.maxSongs) || 9);
-  const targetDurationSec = Math.max(1, Number(config.targetDurationSec) || 1200);
+  // 每天固定抽取 N 首（管理端设置）。不足 N 首时输出全部有效条目。
+  const dailySongs = Math.max(1, Math.min(50, Number(config.dailySongs) || Number(config.maxSongs) || 8));
   const allowSameSong = Boolean(config.allowSameSong);
+  const rng = random || (seed ? mulberry32(seed) : Math.random);
 
-  const candidateRows = submissions.filter((row) => !isBlacklisted(row.singer, row.song_name));
+  const candidateRows = submissions.filter((row) => !isBlacklisted(row.singer, field(row, 'songName', 'song_name')));
 
   const counts = new Map();
   for (const row of candidateRows) {
-    const k = songKey(row.song_name);
+    const k = songKey(field(row, 'songName', 'song_name'));
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   const mByName = new Map();
@@ -82,25 +111,23 @@ function selectPlaylist({
 
   // 管理员手工选择的歌曲强制入列并标记为管理员选择。
   const adminPicks = eligible
-    .filter((c) => Number(c.admin_picked) === 1)
+    .filter((c) => Boolean(field(c, 'adminPicked', 'admin_picked', 0)))
     .sort((a, b) => Number(a.id) - Number(b.id));
   for (const item of adminPicks) {
-    if (picked.length >= maxSongs) break;
+    if (picked.length >= dailySongs) break;
     picked.push({ ...item, adminPicked: true, rank: picked.length + 1 });
-    totalDuration += Number(item.duration_sec) || 180;
+    totalDuration += Number(field(item, 'durationSec', 'duration_sec', 180)) || 180;
   }
 
-  let remaining = eligible.filter((c) => Number(c.admin_picked) !== 1 && !picked.some((p) => p.id === c.id));
+  let remaining = eligible.filter((c) => !field(c, 'adminPicked', 'admin_picked', 0) && !picked.some((p) => p.id === c.id));
 
-  while (picked.length < maxSongs && remaining.length > 0) {
-    if (picked.length >= minSongs && totalDuration >= targetDurationSec * 0.9) break;
-
+  while (picked.length < dailySongs && remaining.length > 0) {
     const pool = remaining.filter((c) => c.W > 0);
     if (pool.length === 0) break;
     const Z = pool.reduce((sum, c) => sum + c.W, 0);
     if (!(Z > 0)) break;
 
-    let r = (Number(random()) || 0) * Z;
+    let r = (Number(rng()) || 0) * Z;
     if (r < 0) r = 0;
     if (r >= Z) r = Z - Number.EPSILON;
 
@@ -111,25 +138,26 @@ function selectPlaylist({
     }
 
     picked.push({ ...chosen, adminPicked: false, rank: picked.length + 1 });
-    totalDuration += Number(chosen.duration_sec) || 180;
+    totalDuration += Number(field(chosen, 'durationSec', 'duration_sec', 180)) || 180;
 
-    const pickedSong = songKey(chosen.song_name);
+    const pickedSong = songKey(field(chosen, 'songName', 'song_name'));
     if (allowSameSong) {
       remaining = remaining
         .filter((c) => c.id !== chosen.id)
-        .map((c) => (songKey(c.song_name) === pickedSong ? { ...c, W: c.W * 0.25 } : c));
+        .map((c) => (songKey(field(c, 'songName', 'song_name')) === pickedSong ? { ...c, W: c.W * 0.25 } : c));
     } else {
-      remaining = remaining.filter((c) => c.id !== chosen.id && songKey(c.song_name) !== pickedSong);
+      remaining = remaining.filter((c) => c.id !== chosen.id && songKey(field(c, 'songName', 'song_name')) !== pickedSong);
     }
   }
 
   const items = picked.map((p) => ({
     id: Number(p.id),
     rank: p.rank,
-    songName: p.song_name,
+    songName: field(p, 'songName', 'song_name'),
     singer: p.singer,
     platform: p.platform,
-    durationSec: Number(p.duration_sec) || 180,
+    sourceSongId: field(p, 'sourceSongId', 'source_song_id'),
+    durationSec: Number(field(p, 'durationSec', 'duration_sec', 180)) || 180,
     target: p.target,
     blessing: p.blessing,
     adminPicked: Boolean(p.adminPicked),
@@ -155,5 +183,6 @@ module.exports = {
   creditWeight,
   freshnessWeight,
   computeCandidate,
+  mulberry32,
   clamp,
 };

@@ -1,556 +1,974 @@
 'use strict';
 
 const express = require('express');
-const fs = require('node:fs');
 const path = require('node:path');
+const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 const {
-  SERVER, SECRETS, FLAGS, WEB_DIR, normalizeForHash,
-  localDate, deadlineMinutes, inOpenWindow, beforeDeadline,
+  ROOT, WEB_DIR, VERSION, SERVER, SECRETS, FLAGS, MUSIC_PLATFORMS,
+  normalizeForHash, logicalDate, inOpenWindow, sessionDeadline, beforeDeadline, nextWindowStart, parseHHMM,
 } = require('./config');
 const db = require('./db');
-const {
-  getConfig, setConfig, ensureUser, addLog, getLogs, countToday, isBlacklisted,
-  normalizeSongKey, isPublished, publish, activePage, savePage, withTransaction,
-} = db;
-const { validateSubmission } = require('./risk');
+const secure = require('./secure');
+const auth = require('./auth');
+const transport = require('./transport');
+const { KeyedMutex, Mutex } = require('./lock');
+const { loginLimiter, sessionLimiter, searchLimiter, submitLimiter, apiLimiter } = require('./limiter');
 const { selectPlaylist } = require('./algorithm');
+const risk = require('./risk');
 const music = require('./music');
-const { createZip } = require('./zip');
+const downloader = require('./downloader');
+const updater = require('./updater');
+const notice = require('./notice');
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', process.env.TRUST_PROXY === '1');
 
-app.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, X-Admin-Token, Content-Type');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  if (req.method === 'OPTIONS') return res.sendStatus(204);
-  return next();
-});
-app.use(express.json({ limit: '1mb' }));
+const submitLock = new KeyedMutex();
+const dateLock = new KeyedMutex();
+const configLock = new Mutex();
 
-// ---------- 安全工具 ----------
+/* ---------------- 基础工具 ---------------- */
 
-function hmac(secret, data) {
-  return crypto.createHmac('sha256', secret).update(String(data)).digest('base64url');
+function clientIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (process.env.TRUST_PROXY === '1' && forwarded) return String(forwarded).split(',')[0].trim();
+  return String(req.socket?.remoteAddress || req.ip || '').replace(/^::ffff:/, '');
 }
 
-function safeEqual(a, b) {
-  const aa = Buffer.from(String(a || ''));
-  const bb = Buffer.from(String(b || ''));
-  return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
+function bindKey(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  return crypto.createHash('sha256').update(`${clientIp(req)}|${ua}`).digest('hex').slice(0, 40);
 }
 
-function signSession(payload) {
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  return `${body}.${hmac(SECRETS.session, body)}`;
+function uaHash(req) {
+  return crypto.createHash('sha256').update(String(req.headers['user-agent'] || '')).digest('hex').slice(0, 32);
 }
 
-function verifySignedToken(token) {
-  if (!token || typeof token !== 'string') return null;
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  if (!safeEqual(parts[1], hmac(SECRETS.session, parts[0]))) return null;
-  try {
-    return JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
-  } catch {
-    return null;
+function bearer(req) {
+  const header = String(req.headers.authorization || '');
+  return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+}
+
+function actorOf(req) {
+  if (req.admin) return 'admin';
+  if (req.user) return `user:${String(req.user.uidHash || '').slice(0, 12)}`;
+  return 'anon';
+}
+
+function fail(res, status, error) {
+  return res.status(status).json({ ok: false, error });
+}
+
+function reply(req, res, status, payload) {
+  const body = { ok: status < 400, ...payload };
+  if (req.transport && req.transport.token) {
+    try {
+      return res.status(status).json(transport.seal(body, req.transport.token, req.transport.uid));
+    } catch {
+      return res.status(500).json({ ok: false, error: '响应加密失败' });
+    }
   }
-}
-
-function verifySession(token) {
-  const payload = verifySignedToken(token);
-  if (!payload || !payload.uid || !payload.exp || payload.exp < Date.now()) return null;
-  return payload;
-}
-
-function verifyAdminToken(token) {
-  const payload = verifySignedToken(token);
-  if (!payload || payload.role !== 'admin' || !payload.exp || payload.exp < Date.now()) return null;
-  return payload;
+  return res.status(status).json(body);
 }
 
 function hashPage(html) {
   return crypto.createHash('sha256').update(normalizeForHash(html)).digest('hex');
 }
 
-function fallbackPage() {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>校园点歌 TSongsSXZ</title></head>
-<body><h1>校园点歌 TSongsSXZ</h1><p>页面资源尚未构建，请联系管理员。</p></body></html>`;
+function readView(name) {
+  return fs.readFileSync(path.join(WEB_DIR, name), 'utf8');
 }
 
-function readActivePage() {
-  let page = activePage();
-  if (!page) {
-    let html;
-    try {
-      html = fs.readFileSync(path.join(WEB_DIR, 'song.html'), 'utf8');
-    } catch {
-      html = fallbackPage();
-    }
-    page = savePage('v1', html, hashPage(html));
+function phaseOf(cfg, now = new Date()) {
+  const date = logicalDate(now, cfg);
+  if (db.getPublication(date)) return 'published';
+  if (cfg.forcePaused) return 'paused';
+  if (inOpenWindow(now, cfg)) return 'open';
+  if (beforeDeadline(now, cfg)) return 'closed';
+  return 'cutoff';
+}
+
+function publicStatus(req) {
+  const cfg = db.getConfig();
+  const now = new Date();
+  const sessionDate = logicalDate(now, cfg);
+  const token = bearer(req);
+  const user = auth.verifyUser(token);
+  let remainingToday = null;
+  if (user) {
+    const used = db.countUserSubmissions(user.uidHash, sessionDate);
+    remainingToday = Math.max(0, Number(cfg.dailyLimit) - used);
   }
-  return page;
+  return {
+    version: VERSION,
+    serverTime: Date.now(),
+    sessionDate,
+    phase: phaseOf(cfg, now),
+    openNow: !cfg.forcePaused && inOpenWindow(now, cfg),
+    paused: Boolean(cfg.forcePaused),
+    deadline: sessionDeadline(now, cfg).toISOString(),
+    nextOpenAt: cfg.nextOpenAt || nextWindowStart(now, cfg),
+    musicPlatform: cfg.musicPlatform,
+    showTarget: Boolean(cfg.showTarget),
+    showBlessing: Boolean(cfg.showBlessing),
+    dailyLimit: Number(cfg.dailyLimit),
+    remainingToday,
+    devMode: Boolean(cfg.devMode || FLAGS.devMode),
+  };
 }
 
-function authSession(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const payload = verifySession(token);
-  if (!payload) return res.status(401).json({ error: '身份已失效，请重新打开页面' });
-  req.identity = payload;
+function maskSources(sources) {
+  const result = {};
+  for (const [platform, value] of Object.entries(sources || {})) {
+    const cookie = String(value?.cookie || '');
+    const token = String(value?.token || '');
+    result[platform] = {
+      cookie: secure.maskSecret(cookie),
+      token: secure.maskSecret(token),
+      hasCookie: Boolean(cookie),
+      hasToken: Boolean(token),
+    };
+  }
+  return result;
+}
+
+function adminConfigView(cfg) {
+  return {
+    ...cfg,
+    sources: maskSources(cfg.sources),
+    musicDlToken: secure.maskSecret(cfg.musicDlToken),
+    masterKeyConfigured: Boolean(SECRETS.masterKey),
+    version: VERSION,
+  };
+}
+
+/* ---------------- 中间件 ---------------- */
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Requested-With, X-TSongs-Enc');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Max-Age', '86400');
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  return next();
+});
+
+app.use(express.json({ limit: '3mb' }));
+
+// 解开会话级加密信封；没有 token 的登录/挑战请求保持明文。
+app.use((req, res, next) => {
+  const token = bearer(req);
+  if (!transport.isEnvelope(req.body)) {
+    // 无请求体（GET/DELETE）也允许标记加密响应。
+    if (req.headers['x-tsongs-enc'] === '1' && token) {
+      const user = auth.verifyUser(token);
+      const admin = user ? null : auth.verifyAdmin(token);
+      if (user) req.transport = { token, uid: user.uid };
+      else if (admin) req.transport = { token, uid: 'admin' };
+    }
+    return next();
+  }
+  const user = auth.verifyUser(token);
+  const admin = user ? null : auth.verifyAdmin(token);
+  const uid = user ? user.uid : (admin ? 'admin' : '');
+  if (!token || !uid) return fail(res, 401, '加密请求缺少有效会话');
+  try {
+    req.body = transport.open(req.body, token, uid);
+    req.transport = { token, uid };
+  } catch {
+    return fail(res, 400, '请求解密失败');
+  }
+  return next();
+});
+
+// 全量审计：除健康检查/状态/热更新外，所有 API 都留痕。
+app.use('/api', (req, res, next) => {
+  if (['/health', '/status', '/latest-page'].includes(req.path)) return next();
+  const started = Date.now();
+  res.on('finish', () => {
+    const query = { ...req.query };
+    delete query.token;
+    const detail = JSON.stringify({ q: query, status: res.statusCode, ms: Date.now() - started });
+    db.log(actorOf(req), `${req.method} ${req.path}`, detail, clientIp(req), req.headers['user-agent'] || '');
+  });
+  return next();
+});
+
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/')) return next();
+  const result = apiLimiter.take(`${clientIp(req)}|${req.path}`);
+  if (!result.ok) return fail(res, 429, `请求过于频繁，请 ${result.retryAfter} 秒后再试`);
+  return next();
+});
+
+function authUser(req, res, next) {
+  const token = bearer(req);
+  const user = auth.verifyUser(token);
+  if (!user) return fail(res, 401, '会话已失效，请重新打开点歌页');
+  if (user.uaHash && user.uaHash !== uaHash(req)) return fail(res, 401, '设备环境变化，请重新打开点歌页');
+  req.user = user;
+  if (req.transport) req.transport.token = token;
   return next();
 }
 
 function authAdmin(req, res, next) {
-  const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ')) {
-    const payload = verifyAdminToken(header.slice(7));
-    if (payload) {
-      req.admin = payload;
+  const token = bearer(req);
+  const admin = auth.verifyAdmin(token);
+  if (admin) {
+    req.admin = admin;
+    if (req.transport) req.transport.token = token;
+    return next();
+  }
+  if (SECRETS.adminToken) {
+    const legacy = req.headers['x-admin-token'] || req.query.token;
+    if (legacy && secure.timingSafeEqual(legacy, SECRETS.adminToken)) {
+      req.admin = { role: 'admin', legacy: true };
       return next();
     }
   }
-  // 兼容脚本/旧版页面使用的静态 token；页面登录使用密码签发的短期 token。
-  const legacyToken = req.headers['x-admin-token'] || req.query.token;
-  if (safeEqual(legacyToken, SECRETS.adminToken)) {
-    req.admin = { role: 'admin', legacy: true };
-    return next();
-  }
-  return res.status(401).json({ error: '管理登录已失效，请重新登录' });
+  return fail(res, 401, '管理会话已失效，请重新登录');
 }
 
-function clientIp(req) {
-  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+function adminOnly(req, res, next) {
+  if (req.admin) return next();
+  return fail(res, 401, '需要管理员权限');
 }
 
-// 只记录关键操作，排除高频状态轮询。
-app.use('/api', (req, res, next) => {
-  const skip = new Set(['/api/status', '/api/latest-page', '/api/health']);
-  res.on('finish', () => {
-    if (skip.has(req.path)) return;
-    let actor = 'anon';
-    const header = req.headers.authorization || '';
-    if (header.startsWith('Bearer ')) {
-      const p = verifySession(header.slice(7));
-      if (p) actor = p.uid;
-    }
-    if (header.startsWith('Bearer ') && verifyAdminToken(header.slice(7))) actor = 'admin';
-    if (safeEqual(req.headers['x-admin-token'], SECRETS.adminToken)) actor = 'admin';
-    addLog(actor, `${req.method} ${req.path}`, JSON.stringify(req.query || {}), clientIp(req));
-  });
-  next();
+/* ---------------- 公共接口 ---------------- */
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, version: VERSION, uptime: Math.round(process.uptime()) });
 });
-
-// ---------- 状态与页面 ----------
-
-function currentPhase(date = localDate(), cfg = getConfig(), now = new Date()) {
-  if (isPublished(date)) return 'published';
-  if (cfg.forcePaused || !inOpenWindow(now, cfg) || !beforeDeadline(now, cfg)) return 'paused';
-  return 'open';
-}
-
-app.get('/api/health', (req, res) => res.json({ ok: true, now: Date.now(), version: '1.0.0' }));
 
 app.get('/api/status', (req, res) => {
-  const cfg = getConfig();
-  const date = localDate();
-  const blacklist = db.db.prepare('SELECT singer,name FROM blacklist ORDER BY id DESC LIMIT 200').all();
-  res.json({
-    phase: currentPhase(date, cfg),
-    now: Date.now(),
-    date,
-    openWindows: cfg.openWindows,
-    deadline: cfg.deadline,
-    showTarget: Boolean(cfg.showTarget),
-    showBlessing: Boolean(cfg.showBlessing),
-    blacklist: blacklist.map((b) => ({ singer: b.singer, name: b.name })),
-    devMode: Boolean(FLAGS.devMode || cfg.devMode),
-    serverVersion: readActivePage().version,
-  });
+  res.json(publicStatus(req));
 });
 
-app.get('/api/latest-page', (req, res) => {
-  const page = readActivePage();
-  res.setHeader('Cache-Control', 'no-store');
-  res.json({
-    version: page.version,
-    hash: hashPage(page.html),
-    html: page.html,
-    upToDate: String(req.query.version || '') === String(page.version),
-  });
+app.get('/api/blacklist/public', (req, res) => {
+  res.json({ ok: true, items: db.listBlacklist().map(({ id, singer, name }) => ({ id, singer, name })) });
 });
 
-app.get('/', (req, res) => res.redirect('/song.html'));
+const noticeHtmlCache = new Map();
 
-app.get('/song.html', (req, res) => {
-  res.type('html').setHeader('Cache-Control', 'no-store').send(readActivePage().html);
-});
-
-app.get('/admin.html', (req, res) => {
-  try {
-    res.type('html').send(fs.readFileSync(path.join(WEB_DIR, 'admin.html'), 'utf8'));
-  } catch {
-    res.status(404).send('admin.html not found');
+function noticePublicView(row) {
+  const key = `${row.id}:${row.updatedAt}`;
+  let html = noticeHtmlCache.get(key);
+  if (!html) {
+    html = notice.renderMarkdown(row.content);
+    noticeHtmlCache.set(key, html);
+    if (noticeHtmlCache.size > 40) noticeHtmlCache.delete(noticeHtmlCache.keys().next().value);
   }
-});
-app.get('/admin', (req, res) => res.redirect('/admin.html'));
+  return {
+    id: row.id,
+    title: row.title,
+    level: row.level,
+    pinned: row.pinned,
+    updatedAt: row.updatedAt,
+    html,
+  };
+}
 
-// ---------- 身份 ----------
-
-app.get('/api/dev/identity', (req, res) => {
-  const cfg = getConfig();
-  if (!FLAGS.devMode && !cfg.devMode) return res.status(403).json({ error: '开发模式未开启' });
-  const uid = String(req.query.uid || 'DEV001');
-  const ts = Date.now();
-  const payload = `${uid}|开发测试|DEVDEVICE|${ts}`;
-  return res.json({ uid, name: '开发测试', deviceId: 'DEVDEVICE', ts, sign: hmac(SECRETS.identity, payload) });
-});
-
-app.post('/api/session', (req, res) => {
-  const { uid, name = '', deviceId = '', ts, sign } = req.body || {};
-  if (!uid) return res.status(400).json({ error: '缺少身份信息' });
-  if (FLAGS.verifyIdentity) {
-    const expected = hmac(SECRETS.identity, `${uid}|${name}|${deviceId}|${ts}`);
-    if (!safeEqual(sign, expected)) return res.status(403).json({ error: '身份签名校验失败' });
-  }
-  const user = ensureUser(uid, 80, 1);
-  const token = signSession({ uid: String(uid), name: String(name), deviceId: String(deviceId), exp: Date.now() + 12 * 3600 * 1000 });
-  addLog(uid, 'session', `device=${deviceId}`, clientIp(req));
-  return res.json({
-    token,
-    uid: String(uid),
-    credit: user.credit,
-    remainingToday: Math.max(0, 2 - countToday(uid)),
-    expiresAt: Date.now() + 12 * 3600 * 1000,
-  });
-});
-
-// ---------- 管理端登录 ----------
-
-app.post('/api/admin/login', (req, res) => {
-  const password = String(req.body?.password || '');
-  if (!safeEqual(password, SECRETS.adminPassword)) {
-    addLog('anon', 'admin_login_fail', '', clientIp(req));
-    return res.status(401).json({ error: '管理密码错误' });
-  }
-  const expiresAt = Date.now() + 8 * 3600 * 1000;
-  const token = signSession({ role: 'admin', exp: expiresAt });
-  addLog('admin', 'admin_login', '', clientIp(req));
-  return res.json({ token, expiresAt });
-});
-
-// ---------- 点歌端业务 ----------
-
-app.get('/api/music/search', authSession, async (req, res) => {
-  const result = await music.search(req.query.q);
-  if (!result.ok) return res.status(result.status || 400).json({ error: result.error });
-  return res.json(result);
-});
-
-app.post('/api/songs', authSession, async (req, res) => {
-  const cfg = getConfig();
-  const now = new Date();
-  if (currentPhase(localDate(now), cfg, now) !== 'open') {
-    return res.status(403).json({ error: '当前不在点歌开放时间' });
-  }
-
-  const { song, target, blessing } = req.body || {};
-  const checked = validateSubmission({ target, blessing, song });
-  if (!checked.ok) return res.status(400).json({ error: checked.error });
-
-  const uid = req.identity.uid;
-  if (countToday(uid) >= 2) return res.status(429).json({ error: '今日点歌次数已用完（每日最多2次）' });
-
-  if (isBlacklisted(song.singer, song.name)) {
-    return res.status(400).json({ error: '该歌曲已被加入黑名单，请选择其他歌曲' });
-  }
-
-  const dl = await music.testDownload(song);
-  if (!dl.ok) return res.status(400).json({ error: dl.error });
-  if (countToday(uid) >= 2) return res.status(429).json({ error: '今日点歌次数已用完（每天最多2次）' });
-
-  const user = ensureUser(uid, 80, 1);
-  const srcCredit = Number((cfg.sourceCredit || {})[song.platform || cfg.musicPlatform]);
-  const finalSrcCredit = Number.isFinite(srcCredit) && srcCredit > 0 ? srcCredit : 1;
-  const date = localDate(now);
-
-  const info = db.db.prepare(`
-    INSERT INTO submissions(date,uid,song_name,singer,platform,source_song_id,duration_sec,target,blessing,source,credit,src_credit,submitted_at,status,risk_note)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?)
-  `).run(
-    date, uid, String(song.name).trim(), String(song.singer).trim(), String(song.platform || cfg.musicPlatform),
-    String(song.id || ''), Number(song.durationSec) || 180, checked.target, checked.blessing,
-    'webview', user.credit, finalSrcCredit, now.getTime(), checked.riskNote,
-  );
-
-  addLog(uid, 'submit_song', `id=${info.lastInsertRowid} song=${song.name}-${song.singer}`, clientIp(req));
-  return res.json({ ok: true, id: Number(info.lastInsertRowid), remainingToday: Math.max(0, 2 - countToday(uid)) });
+app.get('/api/notices', (req, res) => {
+  res.json({ ok: true, items: db.listNotices().map(noticePublicView) });
 });
 
 app.get('/api/results', (req, res) => {
-  const cfg = getConfig();
-  const date = String(req.query.date || localDate());
-  const pub = db.db.prepare('SELECT * FROM publications WHERE date=?').get(date);
-  if (!pub) return res.json({ date, published: false, items: [] });
+  const cfg = db.getConfig();
+  const date = String(req.query.date || logicalDate(new Date(), cfg));
+  const publication = db.getPublication(date);
+  if (!publication) return res.json({ ok: true, published: false, date, items: [] });
+  const items = publication.snapshot.map((item) => ({
+    rank: item.rank,
+    songName: item.songName,
+    singer: item.singer,
+    platform: item.platform,
+    adminPicked: Boolean(item.adminPicked),
+    target: publication.showTarget ? item.target : '',
+    blessing: publication.showBlessing ? item.blessing : '',
+  }));
+  return res.json({ ok: true, published: true, date, publishedAt: publication.publishedAt, seed: publication.seed, items });
+});
 
-  const showTarget = pub.show_target ? true : false;
-  const showBlessing = pub.show_blessing ? true : false;
-  const rows = db.db.prepare(`
-    SELECT s.rank, s.weight, sub.song_name, sub.singer, sub.duration_sec, sub.target, sub.blessing, s.admin_picked
-    FROM selections s JOIN submissions sub ON sub.id=s.submission_id
-    WHERE s.date=? AND sub.date=? ORDER BY s.rank ASC
-  `).all(date, date);
+app.get('/api/latest-page', (req, res) => {
+  const page = db.activePage();
+  if (page) return res.json({ ok: true, version: page.version, hash: page.hash, html: page.html });
+  try {
+    const html = readView('song.html');
+    return res.json({ ok: true, version: `file-${VERSION}`, hash: hashPage(html), html });
+  } catch {
+    return fail(res, 500, '页面尚未构建');
+  }
+});
 
+app.get('/api/dev/identity', (req, res) => {
+  const cfg = db.getConfig();
+  if (!FLAGS.devMode && !cfg.devMode) return fail(res, 403, '开发模式未开启');
+  const uid = String(req.query.uid || 'DEV001');
+  const ts = Date.now();
+  const name = '开发测试';
+  const deviceId = 'DEVDEVICE';
+  const sign = secure.hmac(SECRETS.identity, `${uid}|${name}|${deviceId}|${ts}`).toString('base64url');
+  return res.json({ ok: true, uid, name, deviceId, ts, sign });
+});
+
+app.post('/api/session', (req, res) => {
+  const limit = sessionLimiter.take(clientIp(req));
+  if (!limit.ok) return fail(res, 429, '会话请求过于频繁');
+  const { uid, name = '', deviceId = '', ts, sign } = req.body || {};
+  if (!uid || String(uid).length > 120) return fail(res, 400, '缺少身份信息');
+  if (FLAGS.verifyIdentity) {
+    const checked = auth.verifyIdentity({ uid, name, deviceId, ts, sign });
+    if (!checked.ok) {
+      db.log('anon', 'session.denied', checked.error, clientIp(req), req.headers['user-agent'] || '');
+      return fail(res, 403, checked.error);
+    }
+  }
+  const user = db.ensureUser(uid, 80, 1);
+  const token = auth.signUser({ uid, name, deviceId, uaHash: uaHash(req) });
+  const cfg = db.getConfig();
+  const sessionDate = logicalDate(new Date(), cfg);
+  const used = db.countUserSubmissions(user.uid_hash, sessionDate);
+  db.log(`user:${String(user.uid_hash).slice(0, 12)}`, 'session.create', `device=${deviceId}`, clientIp(req), req.headers['user-agent'] || '');
   return res.json({
-    date,
-    published: true,
-    items: rows.map((r) => ({
-      songName: r.song_name,
-      singer: r.singer,
-      durationSec: r.duration_sec,
-      adminPicked: Boolean(r.admin_picked),
-      target: showTarget ? r.target : undefined,
-      blessing: showBlessing ? r.blessing : undefined,
-    })),
+    ok: true, token, uid: String(uid), name: String(name), credit: user.credit,
+    sessionDate, remainingToday: Math.max(0, Number(cfg.dailyLimit) - used), version: VERSION,
   });
 });
 
-// ---------- 管理端业务 ----------
+/* ---------------- 点歌端业务 ---------------- */
+
+app.get('/api/music/search', authUser, async (req, res) => {
+  const limit = searchLimiter.take(`${req.user.uid}|${clientIp(req)}`);
+  if (!limit.ok) return fail(res, 429, `搜索过于频繁，请 ${limit.retryAfter} 秒后再试`);
+  const all = String(req.query.all || '') === '1';
+  const result = await music.search(req.query.q, { all });
+  if (!result.ok) return reply(req, res, result.status || 400, { error: result.error });
+  return reply(req, res, 200, { items: result.items, errors: result.errors || [], cached: Boolean(result.cached) });
+});
+
+app.post('/api/songs/precheck', authUser, async (req, res) => {
+  const song = req.body?.song;
+  if (!song || !song.id) return fail(res, 400, '歌曲信息缺失');
+  const result = await music.precheck(song);
+  return reply(req, res, 200, result);
+});
+
+app.post('/api/songs', authUser, async (req, res) => {
+  const limit = submitLimiter.take(`${req.user.uid}|${clientIp(req)}`);
+  if (!limit.ok) return fail(res, 429, `提交过于频繁，请 ${limit.retryAfter} 秒后再试`);
+  const cfg = db.getConfig();
+  const now = new Date();
+  const sessionDate = logicalDate(now, cfg);
+
+  if (cfg.forcePaused) return fail(res, 403, '点歌已暂停，请稍后再来');
+  if (!inOpenWindow(now, cfg)) return fail(res, 403, '当前不在点歌开放时段');
+  if (!beforeDeadline(now, cfg)) return fail(res, 403, '本场点歌已截止');
+
+  const body = req.body || {};
+  const song = body.song || {};
+  const checked = risk.validateSubmission({ target: body.target, blessing: body.blessing, song });
+  if (!checked.ok) return fail(res, 400, checked.error);
+  if (!MUSIC_PLATFORMS.includes(song.platform)) return fail(res, 400, '音乐源无效');
+  if (song.platform !== 'mock' && !/^[\w-]{1,180}$/.test(String(song.id))) return fail(res, 400, '歌曲编号无效');
+  if (db.isBlacklisted(song.singer, song.name)) return fail(res, 400, '该歌曲已被拉黑，请选择其它歌曲');
+
+  const uidHash = req.user.uidHash;
+  const result = await submitLock.run(uidHash, async () => {
+    const used = db.countUserSubmissions(uidHash, sessionDate);
+    if (used >= Number(cfg.dailyLimit)) return { ok: false, status: 429, error: `今天已点满 ${cfg.dailyLimit} 首` };
+
+    // 确认页要求先预取：这里再探测一次，失败也允许提交，但标记给管理端手动下载。
+    const probe = await music.precheck(song).catch(() => ({ ok: false, error: '预取失败' }));
+    const id = db.insertSubmission({
+      sessionDate, uidHash, uid: req.user.uid,
+      songName: String(song.name).slice(0, 80), singer: String(song.singer || '未知歌手').slice(0, 80),
+      platform: song.platform, sourceSongId: String(song.id),
+      durationSec: Number(song.durationSec) || 180, target: body.target, blessing: body.blessing,
+      source: body.source || 'webview', credit: 80,
+      srcCredit: Number(cfg.sourceCredit?.[song.platform]) || 1,
+      submittedAt: Date.now(), status: 'pending',
+      downloadOk: probe.ok ? null : false, downloadError: probe.ok ? '' : (probe.error || ''),
+      riskNote: checked.note || '',
+    });
+    db.log(`user:${String(uidHash).slice(0, 12)}`, 'song.submit', JSON.stringify({ id, song: song.name, platform: song.platform, precheck: probe.ok }), clientIp(req), req.headers['user-agent'] || '');
+    return { ok: true, id, remainingToday: Math.max(0, Number(cfg.dailyLimit) - used - 1), precheck: probe };
+  });
+
+  if (!result.ok) return fail(res, result.status || 400, result.error);
+  return reply(req, res, 200, result);
+});
+
+app.get('/api/my/submissions', authUser, (req, res) => {
+  const cfg = db.getConfig();
+  const sessionDate = logicalDate(new Date(), cfg);
+  const used = db.countUserSubmissions(req.user.uidHash, sessionDate);
+  return reply(req, res, 200, { sessionDate, used, remainingToday: Math.max(0, Number(cfg.dailyLimit) - used) });
+});
+
+/* ---------------- 管理端认证 ---------------- */
+
+app.get('/api/admin/challenge', (req, res) => {
+  const limit = loginLimiter.take(`challenge:${clientIp(req)}`);
+  if (!limit.ok) return fail(res, 429, `尝试过于频繁，请 ${limit.retryAfter} 秒后再试`);
+  try {
+    return res.json({ ok: true, ...auth.createChallenge(bindKey(req)) });
+  } catch {
+    return fail(res, 500, '认证未初始化');
+  }
+});
+
+app.post('/api/admin/login', (req, res) => {
+  const limit = loginLimiter.take(`login:${clientIp(req)}`);
+  if (!limit.ok) return fail(res, 429, `登录尝试过多，请 ${limit.retryAfter} 秒后再试`);
+  const { challengeId, proof } = req.body || {};
+  const result = auth.login({ challengeId, proof, bind: bindKey(req) });
+  if (!result.ok) {
+    db.log('anon', 'admin.login.fail', result.error, clientIp(req), req.headers['user-agent'] || '');
+    return fail(res, 401, result.error);
+  }
+  db.log('admin', 'admin.login', '', clientIp(req), req.headers['user-agent'] || '');
+  return res.json({ ok: true, token: result.token, expiresAt: result.expiresAt });
+});
+
+app.post('/api/admin/logout', authAdmin, (req, res) => {
+  db.log('admin', 'admin.logout', '', clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, {});
+});
+
+app.post('/api/admin/password', (req, res) => {
+  const limit = loginLimiter.take(`password:${clientIp(req)}`);
+  if (!limit.ok) return fail(res, 429, '操作过于频繁');
+  const { challengeId, proof, newSalt, newVerifier } = req.body || {};
+  const result = auth.changePassword({ challengeId, proof, bind: bindKey(req), newSalt, newVerifier });
+  if (!result.ok) {
+    db.log('anon', 'admin.password.fail', result.error, clientIp(req), req.headers['user-agent'] || '');
+    return fail(res, 400, result.error);
+  }
+  db.log('admin', 'admin.password.change', 'auth version bumped', clientIp(req), req.headers['user-agent'] || '');
+  return res.json({ ok: true, token: result.token, expiresAt: result.expiresAt, version: result.version });
+});
+
+/* ---------------- 管理端：概览 / 点歌列表 ---------------- */
 
 app.get('/api/admin/overview', authAdmin, (req, res) => {
-  const date = localDate();
-  const cfg = getConfig();
-  const todayRequests = db.db.prepare('SELECT COUNT(*) AS n FROM submissions WHERE date=?').get(date).n;
-  const totalRequests = db.db.prepare('SELECT COUNT(*) AS n FROM submissions').get().n;
-  const playlistCount = db.db.prepare('SELECT COUNT(*) AS n FROM selections WHERE date=?').get(date).n;
-  res.json({
-    todayRequests,
-    totalRequests,
-    playlistCount,
-    published: isPublished(date),
-    phase: currentPhase(date, cfg),
-    date,
+  const cfg = db.getConfig();
+  const now = new Date();
+  const sessionDate = String(req.query.date || logicalDate(now, cfg));
+  const submissions = db.listSubmissions({ sessionDate, pageSize: 1 });
+  const playlist = db.listSelections(sessionDate);
+  const publication = db.getPublication(sessionDate);
+  const downloads = db.listDownloads({ pageSize: 1 });
+  return reply(req, res, 200, {
+    version: VERSION,
+    sessionDate,
+    phase: phaseOf(cfg, now),
+    deadline: sessionDeadline(now, cfg).toISOString(),
+    nextOpenAt: cfg.nextOpenAt || nextWindowStart(now, cfg),
+    requestCount: submissions.total,
+    playlistCount: playlist.length,
+    blacklistCount: db.listBlacklist().length,
+    published: Boolean(publication),
+    downloadCounts: downloads.counts,
+    update: updater.getState(),
   });
 });
 
 app.get('/api/admin/requests', authAdmin, (req, res) => {
-  const date = String(req.query.date || '');
-  const status = String(req.query.status || '');
-  let sql = 'SELECT * FROM submissions WHERE 1=1';
-  const args = [];
-  if (date) { sql += ' AND date=?'; args.push(date); }
-  if (status) { sql += ' AND status=?'; args.push(status); }
-  sql += ' ORDER BY id DESC LIMIT 1000';
-  const items = db.db.prepare(sql).all(...args).map((r) => ({
-    id: r.id,
-    date: r.date,
-    uid: r.uid,
-    songName: r.song_name,
-    singer: r.singer,
-    platform: r.platform,
-    target: r.target,
-    blessing: r.blessing,
-    source: r.source,
-    credit: r.credit,
-    submittedAt: r.submitted_at,
-    status: r.status,
-    adminPicked: Boolean(r.admin_picked),
-    rank: r.rank,
-    weight: r.weight,
-    riskNote: r.risk_note,
+  const cfg = db.getConfig();
+  const sessionDate = String(req.query.date || logicalDate(new Date(), cfg));
+  const result = db.listSubmissions({
+    sessionDate, q: String(req.query.q || '').slice(0, 40),
+    page: Number(req.query.page) || 1, pageSize: Number(req.query.pageSize) || 50,
+  });
+  // 强制隐藏点歌人：不返回 uid / uidHash。
+  const items = result.items.map((item) => ({
+    id: item.id, songName: item.songName, singer: item.singer, platform: item.platform,
+    durationSec: item.durationSec, target: item.target, blessing: item.blessing,
+    submittedAt: item.submittedAt, status: item.status, adminPicked: item.adminPicked,
+    downloadOk: item.downloadOk, downloadError: item.downloadError, riskNote: item.riskNote,
   }));
-  res.json({ items });
+  return reply(req, res, 200, { ...result, items, sessionDate });
 });
 
-app.get('/api/admin/blacklist', authAdmin, (req, res) => {
-  const items = db.db.prepare('SELECT * FROM blacklist ORDER BY id DESC').all();
-  res.json({ items });
+app.post('/api/admin/requests/:id/blacklist', authAdmin, (req, res) => {
+  const item = db.getSubmission(Number(req.params.id));
+  if (!item) return fail(res, 404, '记录不存在');
+  const added = db.addBlacklist(item.singer, item.songName, 'admin');
+  db.updateSubmission(item.id, { adminRemoved: true });
+  db.removeSelection(item.sessionDate, item.id);
+  db.log('admin', 'blacklist.add', JSON.stringify({ from: item.id, song: item.songName, singer: item.singer, existed: added.existed }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { id: added.id, existed: added.existed });
 });
 
-app.post('/api/admin/blacklist', authAdmin, (req, res) => {
-  const singer = String(req.body?.singer || '').trim();
-  const name = String(req.body?.name || '').trim();
-  if (!singer || !name) return res.status(400).json({ error: '歌手和歌名不能为空' });
-  const norm = normalizeSongKey(singer, name);
-  db.db.prepare('INSERT OR IGNORE INTO blacklist(singer,name,norm,created_at) VALUES(?,?,?,?)')
-    .run(singer, name, norm, Date.now());
-  addLog('admin', 'blacklist_add', `${singer} - ${name}`, clientIp(req));
-  return res.json({ ok: true });
+app.post('/api/admin/requests/:id/remove', authAdmin, (req, res) => {
+  const item = db.getSubmission(Number(req.params.id));
+  if (!item) return fail(res, 404, '记录不存在');
+  db.updateSubmission(item.id, { adminRemoved: true });
+  db.removeSelection(item.sessionDate, item.id);
+  db.log('admin', 'request.remove', String(item.id), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, {});
 });
 
-app.delete('/api/admin/blacklist', authAdmin, (req, res) => {
-  const id = Number(req.query.id);
-  if (!id) return res.status(400).json({ error: '缺少id' });
-  db.db.prepare('DELETE FROM blacklist WHERE id=?').run(id);
-  addLog('admin', 'blacklist_delete', `id=${id}`, clientIp(req));
-  return res.json({ ok: true });
+app.post('/api/admin/requests/:id/playlist', authAdmin, (req, res) => {
+  const item = db.getSubmission(Number(req.params.id));
+  if (!item) return fail(res, 404, '记录不存在');
+  if (db.isBlacklisted(item.singer, item.songName)) return fail(res, 400, '该歌曲在黑名单中');
+  const existing = db.listSelections(item.sessionDate);
+  if (existing.some((x) => x.id === item.id)) return reply(req, res, 200, { already: true });
+  if (existing.length >= 50) return fail(res, 400, '播放列表过长');
+  db.updateSubmission(item.id, { adminPicked: true });
+  db.addSelection({ sessionDate: item.sessionDate, submissionId: item.id, rank: existing.length + 1, adminPicked: true, weight: 0, source: 'admin' });
+  db.log('admin', 'playlist.add', JSON.stringify({ id: item.id, song: item.songName }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, {});
 });
 
-app.get('/api/admin/config', authAdmin, (req, res) => res.json(getConfig()));
+/* ---------------- 管理端：今日播放 ---------------- */
 
-app.put('/api/admin/config', authAdmin, (req, res) => {
-  const patch = req.body || {};
-  if (patch.openWindows && !Array.isArray(patch.openWindows)) {
-    return res.status(400).json({ error: 'openWindows 必须是数组' });
-  }
-  if (patch.openWindows) {
-    for (const w of patch.openWindows) {
-      if (!/^\d{1,2}:\d{2}$/.test(String(w.start)) || !/^\d{1,2}:\d{2}$/.test(String(w.end))) {
-        return res.status(400).json({ error: '时间段格式应为 HH:mm' });
-      }
-    }
-  }
-  const cfg = setConfig(patch);
-  addLog('admin', 'config_update', Object.keys(patch).join(','), clientIp(req));
-  return res.json({ ok: true, config: cfg });
-});
-
-function runSelection(date) {
-  const cfg = getConfig();
-  const submissions = db.db.prepare('SELECT * FROM submissions WHERE date=? ORDER BY id ASC').all(date);
-  const result = selectPlaylist({
-    submissions,
-    config: cfg,
-    now: new Date(),
-    isBlacklisted: (singer, name) => isBlacklisted(singer, name),
+app.get('/api/admin/playlist', authAdmin, (req, res) => {
+  const cfg = db.getConfig();
+  const sessionDate = String(req.query.date || logicalDate(new Date(), cfg));
+  return reply(req, res, 200, {
+    sessionDate,
+    items: db.listSelections(sessionDate),
+    publication: db.getPublication(sessionDate),
+    deadline: sessionDeadline(new Date(), cfg).toISOString(),
   });
-  withTransaction(() => {
-    db.db.prepare('DELETE FROM selections WHERE date=?').run(date);
-    const stmt = db.db.prepare('INSERT INTO selections(date,submission_id,rank,admin_picked,weight,selected_at) VALUES(?,?,?,?,?,?)');
-    for (const item of result.items) {
-      stmt.run(date, item.id, item.rank, item.adminPicked ? 1 : 0, item.weight || 0, Date.now());
-    }
-  });
-  return result;
-}
+});
+
+app.post('/api/admin/playlist/add', authAdmin, (req, res) => {
+  const submissionId = Number(req.body?.submissionId);
+  const item = db.getSubmission(submissionId);
+  if (!item) return fail(res, 404, '记录不存在');
+  const existing = db.listSelections(item.sessionDate);
+  if (existing.some((x) => x.id === item.id)) return reply(req, res, 200, { already: true });
+  db.updateSubmission(item.id, { adminPicked: true });
+  db.addSelection({ sessionDate: item.sessionDate, submissionId: item.id, rank: existing.length + 1, adminPicked: true, weight: 0, source: 'admin' });
+  db.log('admin', 'playlist.add', String(item.id), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, {});
+});
+
+app.delete('/api/admin/playlist/:id', authAdmin, (req, res) => {
+  const item = db.getSubmission(Number(req.params.id));
+  if (!item) return fail(res, 404, '记录不存在');
+  db.removeSelection(item.sessionDate, item.id);
+  db.updateSubmission(item.id, { adminPicked: false });
+  db.log('admin', 'playlist.remove', String(item.id), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, {});
+});
 
 app.post('/api/admin/select', authAdmin, (req, res) => {
-  const date = String(req.body?.date || localDate());
-  const result = runSelection(date);
-  addLog('admin', 'select', `date=${date} count=${result.items.length}`, clientIp(req));
-  res.json({ date, items: result.items, totalDurationSec: result.totalDurationSec });
+  const cfg = db.getConfig();
+  const now = new Date();
+  const sessionDate = String(req.body?.date || logicalDate(now, cfg));
+  const seed = String(req.body?.seed || crypto.randomBytes(8).toString('hex'));
+  const result = dateLock.run(sessionDate, () => {
+    const submissions = db.listSessionCandidates(sessionDate);
+    if (!submissions.length) return { ok: false, error: '当天没有可抽选的记录' };
+    const picked = selectPlaylist({ submissions, config: cfg, now, seed, isBlacklisted: db.isBlacklisted });
+    db.clearSelections(sessionDate);
+    for (const item of picked.items) {
+      db.addSelection({ sessionDate, submissionId: item.id, rank: item.rank, adminPicked: item.adminPicked, weight: item.weight, source: 'auto', seed });
+    }
+    db.log('admin', 'playlist.select', JSON.stringify({ date: sessionDate, seed, count: picked.items.length }), clientIp(req), req.headers['user-agent'] || '');
+    return { ok: true, date: sessionDate, seed, items: picked.items, totalDurationSec: picked.totalDurationSec, eligibleCount: picked.eligibleCount };
+  });
+  return result.then((data) => (data.ok ? reply(req, res, 200, data) : fail(res, 400, data.error))).catch((err) => fail(res, 500, err.message));
 });
 
 app.post('/api/admin/publish', authAdmin, (req, res) => {
-  const date = String(req.body?.date || localDate());
-  if (db.db.prepare('SELECT COUNT(*) AS n FROM selections WHERE date=?').get(date).n === 0) runSelection(date);
-  const cfg = getConfig();
-  publish(date, cfg.showTarget, cfg.showBlessing);
-  addLog('admin', 'publish', `date=${date}`, clientIp(req));
-  res.json({ ok: true, published: true, date });
+  const cfg = db.getConfig();
+  const sessionDate = String(req.body?.date || logicalDate(new Date(), cfg));
+  const items = db.listSelections(sessionDate);
+  if (!items.length) return fail(res, 400, '播放列表为空，无法发布');
+  const snapshot = items.map((item) => ({
+    rank: item.rank, songName: item.songName, singer: item.singer, platform: item.platform,
+    adminPicked: item.adminPicked, target: item.target, blessing: item.blessing,
+  }));
+  const seed = String(req.body?.seed || items[0]?.seed || crypto.randomBytes(8).toString('hex'));
+  const publication = db.publish(sessionDate, {
+    showTarget: req.body?.showTarget ?? cfg.showTarget,
+    showBlessing: req.body?.showBlessing ?? cfg.showBlessing,
+    seed, snapshot,
+  });
+  db.log('admin', 'playlist.publish', JSON.stringify({ date: sessionDate, count: items.length, seed }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { publication });
 });
 
-app.post('/api/admin/playlist/manual', authAdmin, (req, res) => {
-  const id = Number(req.body?.submissionId);
-  if (!id) return res.status(400).json({ error: '缺少submissionId' });
-  const row = db.db.prepare('SELECT * FROM submissions WHERE id=?').get(id);
-  if (!row) return res.status(404).json({ error: '点歌记录不存在' });
-  if (isBlacklisted(row.singer, row.song_name)) return res.status(400).json({ error: '黑名单歌曲不能加入播放列表' });
-  db.db.prepare('UPDATE submissions SET admin_picked=1 WHERE id=?').run(id);
-  addLog('admin', 'manual_pick', `id=${id}`, clientIp(req));
-  return res.json({ ok: true });
+/* ---------------- 管理端：历史 ---------------- */
+
+app.get('/api/admin/history', authAdmin, (req, res) => {
+  return reply(req, res, 200, { dates: db.countSubmissionsByDate() });
 });
 
-app.get('/api/admin/playlist', authAdmin, (req, res) => {
-  const date = String(req.query.date || localDate());
-  const rows = db.db.prepare(`
-    SELECT s.rank, s.weight, s.admin_picked, sub.id, sub.song_name, sub.singer, sub.duration_sec, sub.target, sub.blessing
-    FROM selections s JOIN submissions sub ON sub.id=s.submission_id
-    WHERE s.date=? ORDER BY s.rank ASC
-  `).all(date);
-  res.json({
+app.get('/api/admin/history/:date', authAdmin, (req, res) => {
+  const date = String(req.params.date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(res, 400, '日期格式错误');
+  const requests = db.listSubmissions({ sessionDate: date, pageSize: 200, includeRemoved: true });
+  return reply(req, res, 200, {
     date,
-    published: isPublished(date),
-    items: rows.map((r) => ({
-      id: r.id,
-      rank: r.rank,
-      songName: r.song_name,
-      singer: r.singer,
-      durationSec: r.duration_sec,
-      adminPicked: Boolean(r.admin_picked),
-      target: r.target,
-      blessing: r.blessing,
-      weight: r.weight,
-    })),
+    requests: requests.items,
+    playlist: db.listSelections(date),
+    publication: db.getPublication(date),
   });
 });
 
-app.get('/api/admin/download', authAdmin, async (req, res) => {
-  const date = String(req.query.date || localDate());
-  const rows = db.db.prepare(`
-    SELECT sub.song_name, sub.singer, sub.platform, sub.id, sub.source_song_id
-    FROM selections s JOIN submissions sub ON sub.id=s.submission_id
-    WHERE s.date=? ORDER BY s.rank ASC
-  `).all(date);
-  const files = [];
-  const manifest = rows.map((r, i) => `${i + 1}. ${r.singer} - ${r.song_name} (${r.platform})`).join('\n');
-  files.push({ name: 'playlist.txt', data: Buffer.from(`TSongsSXZ ${date}\n\n${manifest}\n`, 'utf8') });
-  const failures = [];
-  for (const row of rows) {
-    const song = { id: row.source_song_id || row.id, name: row.song_name, singer: row.singer, platform: row.platform };
-    const result = await music.downloadBuffer(song);
-    if (result.ok) files.push({ name: result.filename, data: result.buffer });
-    else failures.push(`${song.singer} - ${song.name}: ${result.error}`);
+/* ---------------- 管理端：黑名单 ---------------- */
+
+app.get('/api/admin/blacklist', authAdmin, (req, res) => {
+  return reply(req, res, 200, { items: db.listBlacklist({ q: String(req.query.q || '') }) });
+});
+
+app.post('/api/admin/blacklist', authAdmin, (req, res) => {
+  const singer = String(req.body?.singer || '').trim().slice(0, 80);
+  const name = String(req.body?.name || '').trim().slice(0, 80);
+  if (!name) return fail(res, 400, '歌名不能为空');
+  const added = db.addBlacklist(singer, name, 'admin');
+  db.log('admin', 'blacklist.add', JSON.stringify({ singer, name, existed: added.existed }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { id: added.id, existed: added.existed });
+});
+
+app.delete('/api/admin/blacklist/:id', authAdmin, (req, res) => {
+  const removed = db.removeBlacklist(Number(req.params.id));
+  db.log('admin', 'blacklist.remove', String(req.params.id), clientIp(req), req.headers['user-agent'] || '');
+  if (!removed) return fail(res, 404, '记录不存在');
+  return reply(req, res, 200, {});
+});
+
+/* ---------------- 管理端：通知公告 ---------------- */
+
+const NOTICE_LEVELS = new Set(['info', 'success', 'warn', 'danger']);
+
+function readNoticeInput(body, partial = false) {
+  const source = body || {};
+  const out = {};
+  if (!partial || source.title !== undefined) out.title = String(source.title ?? '').trim().slice(0, 80);
+  if (!partial || source.content !== undefined) out.content = String(source.content ?? '').slice(0, 20000);
+  if (!partial || source.level !== undefined) {
+    const level = String(source.level || 'info');
+    out.level = NOTICE_LEVELS.has(level) ? level : 'info';
   }
-  if (failures.length) files.push({ name: 'download-errors.txt', data: Buffer.from(failures.join('\n')) });
-  const zip = createZip(files, new Date());
-  addLog('admin', 'download', `date=${date} files=${files.length}`, clientIp(req));
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="TSongsSXZ-${date}.zip"`);
-  res.send(zip);
-});
-
-app.get('/api/admin/logs', authAdmin, (req, res) => {
-  res.json({ items: getLogs(req.query.limit) });
-});
-
-app.post('/api/admin/page', express.text({ type: '*/*', limit: '5mb' }), authAdmin, (req, res) => {
-  const version = String(req.query.version || '').trim();
-  const html = String(req.body || '');
-  if (!version) return res.status(400).json({ error: '缺少version' });
-  if (html.length < 50) return res.status(400).json({ error: '页面内容过短' });
-  const hash = hashPage(html);
-  savePage(version, html, hash);
-  addLog('admin', 'page_update', `version=${version} hash=${hash.slice(0, 12)}`, clientIp(req));
-  return res.json({ version, hash, note: '请将该hash写入点歌端 TRUSTED_HASHES 后客户端才会接受更新' });
-});
-
-app.use((req, res) => res.status(404).json({ error: 'not found' }));
-
-app.use((err, req, res, next) => {
-  console.error(err);
-  if (res.headersSent) return next(err);
-  return res.status(500).json({ error: '服务器内部错误' });
-});
-
-// ---------- 定时自动抽歌与公示 ----------
-
-function maybeAutoPublish() {
-  try {
-    const cfg = getConfig();
-    const date = localDate();
-    if (isPublished(date)) return;
-    const now = new Date();
-    if (beforeDeadline(now, cfg)) return;
-    const n = db.db.prepare('SELECT COUNT(*) AS n FROM submissions WHERE date=?').get(date).n;
-    if (n === 0) return;
-    const result = runSelection(date);
-    publish(date, cfg.showTarget, cfg.showBlessing);
-    addLog('system', 'auto_publish', `date=${date} count=${result.items.length}`, '');
-  } catch (e) {
-    console.error('auto publish failed', e);
-  }
+  if (!partial || source.enabled !== undefined) out.enabled = Boolean(source.enabled);
+  if (!partial || source.pinned !== undefined) out.pinned = Boolean(source.pinned);
+  return out;
 }
 
-const timer = setInterval(maybeAutoPublish, 30 * 1000);
-timer.unref();
-
-app.listen(SERVER.port, () => {
-  console.log(`TSongsSXZ server listening on ${SERVER.origin} (port ${SERVER.port})`);
-  console.log(`admin: ${SERVER.origin}/admin.html  password: ${SECRETS.adminPassword}`);
-  console.log(`legacy API token: ${SECRETS.adminToken}`);
-  maybeAutoPublish();
+app.get('/api/admin/notices', authAdmin, (req, res) => {
+  return reply(req, res, 200, { items: db.listNotices({ includeDisabled: true }) });
 });
+
+app.post('/api/admin/notices', authAdmin, (req, res) => {
+  const input = readNoticeInput(req.body, false);
+  if (!input.content.trim()) return fail(res, 400, '通知内容不能为空');
+  if (!input.title) input.title = notice.plainText(input.content, 40) || '通知';
+  const item = db.createNotice(input);
+  db.log('admin', 'notice.create', JSON.stringify({ id: item.id, title: item.title, level: item.level }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { item });
+});
+
+app.put('/api/admin/notices/:id', authAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.getNotice(id)) return fail(res, 404, '通知不存在');
+  const input = readNoticeInput(req.body, true);
+  if (input.content !== undefined && !input.content.trim()) return fail(res, 400, '通知内容不能为空');
+  const item = db.updateNotice(id, input);
+  db.log('admin', 'notice.update', JSON.stringify({ id, fields: Object.keys(input) }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { item });
+});
+
+app.delete('/api/admin/notices/:id', authAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const removed = db.removeNotice(id);
+  db.log('admin', 'notice.remove', String(id), clientIp(req), req.headers['user-agent'] || '');
+  if (!removed) return fail(res, 404, '通知不存在');
+  return reply(req, res, 200, {});
+});
+
+app.post('/api/admin/notices/preview', authAdmin, (req, res) => {
+  const content = String(req.body?.content ?? '').slice(0, 20000);
+  return reply(req, res, 200, { html: notice.renderMarkdown(content) });
+});
+
+/* ---------------- 管理端：设置 ---------------- */
+
+const BOOL_KEYS = new Set(['forcePaused', 'showTarget', 'showBlessing', 'allowSameSong', 'updateEnabled', 'autoUpdate', 'preferLossless', 'devMode']);
+const NUMBER_RULES = {
+  dailySongs: [1, 50], minSongs: [1, 30], maxSongs: [1, 50], targetDurationSec: [60, 7200], dailyLimit: [0, 10],
+  downloadConcurrency: [1, 8], downloadRetries: [0, 6], logRetentionDays: [1, 365], logMaxRows: [1000, 200000],
+};
+const STRING_KEYS = new Set(['sessionRollover', 'deadline', 'nextOpenAt', 'musicPlatform', 'updateRepo', 'updateChannel', 'downloadDir', 'downloadFilenameTemplate', 'audioQuality', 'musicDlBaseUrl', 'musicDlToken']);
+
+function sanitizeConfigPatch(input, existing) {
+  const patch = {};
+  for (const [key, value] of Object.entries(input || {})) {
+    if (!(key in existing)) continue;
+    if (key === 'sources') {
+      if (!value || typeof value !== 'object') continue;
+      const merged = structuredClone(existing.sources);
+      for (const [platform, secrets] of Object.entries(value)) {
+        if (!merged[platform] || !secrets || typeof secrets !== 'object') continue;
+        for (const field of ['cookie', 'token']) {
+          const next = String(secrets[field] ?? '');
+          if (next === '' ) merged[platform][field] = '';
+          else if (!next.includes('•')) merged[platform][field] = next.slice(0, 4000);
+        }
+      }
+      patch.sources = merged;
+      continue;
+    }
+    if (key === 'openWindows') {
+      if (!Array.isArray(value)) continue;
+      patch.openWindows = value.slice(0, 24).map((w) => ({ start: String(w.start || ''), end: String(w.end || '') }))
+        .filter((w) => parseHHMM(w.start) !== null && parseHHMM(w.end) !== null);
+      continue;
+    }
+    if (BOOL_KEYS.has(key)) { patch[key] = Boolean(value); continue; }
+    if (NUMBER_RULES[key]) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) continue;
+      patch[key] = Math.max(NUMBER_RULES[key][0], Math.min(NUMBER_RULES[key][1], Math.round(n)));
+      continue;
+    }
+    if (STRING_KEYS.has(key)) {
+      const text = String(value ?? '').slice(0, 300);
+      if (key === 'musicPlatform' && !MUSIC_PLATFORMS.includes(text)) continue;
+      if ((key === 'sessionRollover' || key === 'deadline') && parseHHMM(text) === null) continue;
+      if (key === 'updateRepo' && text && !/^[\w.-]+\/[\w.-]+$/.test(text)) continue;
+      if (key === 'musicDlToken' && text.includes('•')) continue;
+      patch[key] = text;
+    }
+  }
+  return patch;
+}
+
+app.get('/api/admin/config', authAdmin, (req, res) => {
+  return reply(req, res, 200, { config: adminConfigView(db.getConfig()), platforms: MUSIC_PLATFORMS });
+});
+
+app.put('/api/admin/config', authAdmin, (req, res) => {
+  return configLock.run(() => {
+    const existing = db.getConfig();
+    const patch = sanitizeConfigPatch(req.body?.config || req.body || {}, existing);
+    if (!Object.keys(patch).length) return fail(res, 400, '没有可保存的配置项');
+    if (patch.minSongs && patch.maxSongs && patch.minSongs > patch.maxSongs) return fail(res, 400, '最少曲目不能大于最多曲目');
+    const next = db.setConfig(patch);
+    db.log('admin', 'config.update', JSON.stringify(Object.keys(patch)), clientIp(req), req.headers['user-agent'] || '');
+    return reply(req, res, 200, { config: adminConfigView(next) });
+  });
+});
+
+/* ---------------- 管理端：日志 / 更新 / 页面 ---------------- */
+
+app.get('/api/admin/logs', authAdmin, (req, res) => {
+  const result = db.getLogs({ page: Number(req.query.page) || 1, pageSize: Number(req.query.pageSize) || 100, action: String(req.query.action || '') });
+  return reply(req, res, 200, result);
+});
+
+app.get('/api/admin/logs/verify', authAdmin, (req, res) => {
+  return reply(req, res, 200, db.verifyLogChain());
+});
+
+app.get('/api/admin/update', authAdmin, (req, res) => {
+  return reply(req, res, 200, { state: updater.getState(), current: VERSION });
+});
+
+app.post('/api/admin/update/check', authAdmin, async (req, res) => {
+  const result = await updater.check({ force: true });
+  db.log('admin', 'update.check', JSON.stringify({ ok: result.ok, latest: result.state?.latest }), clientIp(req), req.headers['user-agent'] || '');
+  if (!result.ok) return fail(res, 400, result.error);
+  return reply(req, res, 200, { state: result.state });
+});
+
+app.post('/api/admin/update/apply', authAdmin, async (req, res) => {
+  const result = await updater.apply({ restart: Boolean(req.body?.restart) });
+  db.log('admin', 'update.apply', JSON.stringify({ ok: result.ok, error: result.error, restarting: result.restarting }), clientIp(req), req.headers['user-agent'] || '');
+  if (!result.ok) return fail(res, 400, result.error);
+  return reply(req, res, 200, { state: result.state, restarting: result.restarting, backupDir: result.backupDir });
+});
+
+app.post('/api/admin/page', authAdmin, (req, res) => {
+  const html = String(req.body?.html || '');
+  if (html.length < 500 || html.length > 2 * 1024 * 1024) return fail(res, 400, '页面内容长度不合法');
+  if (!/TRUSTED_HASHES/.test(html)) return fail(res, 400, '页面缺少 TRUSTED_HASHES 标记');
+  const version = String(req.body?.version || `hot-${Date.now()}`).slice(0, 60);
+  const hash = hashPage(html);
+  db.savePage(version, html, hash);
+  db.log('admin', 'page.hotupdate', JSON.stringify({ version, hash }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { version, hash });
+});
+
+/* ---------------- 管理端：下载 ---------------- */
+
+app.get('/api/admin/downloads', authAdmin, (req, res) => {
+  return reply(req, res, 200, db.listDownloads({
+    page: Number(req.query.page) || 1, pageSize: Number(req.query.pageSize) || 50, status: String(req.query.status || ''),
+  }));
+});
+
+app.post('/api/admin/downloads/enqueue', authAdmin, (req, res) => {
+  const cfg = db.getConfig();
+  const sessionDate = String(req.body?.date || logicalDate(new Date(), cfg));
+  const result = downloader.enqueueSession(sessionDate, { requestedBy: 'admin' });
+  db.log('admin', 'download.enqueue', JSON.stringify({ date: sessionDate, ...result }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, result);
+});
+
+app.post('/api/admin/downloads/:id/retry', authAdmin, (req, res) => {
+  const ok = downloader.retry(Number(req.params.id));
+  if (!ok) return fail(res, 400, '该任务无法重试');
+  return reply(req, res, 200, {});
+});
+
+app.post('/api/admin/downloads/:id/cancel', authAdmin, (req, res) => {
+  const ok = downloader.cancel(Number(req.params.id));
+  if (!ok) return fail(res, 400, '该任务无法取消');
+  return reply(req, res, 200, {});
+});
+
+app.delete('/api/admin/downloads/:id', authAdmin, (req, res) => {
+  const ok = db.removeDownload(Number(req.params.id));
+  if (!ok) return fail(res, 400, '该任务无法删除');
+  return reply(req, res, 200, {});
+});
+
+app.get('/api/admin/download/session/:date', authAdmin, async (req, res) => {
+  const date = String(req.params.date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(res, 400, '日期格式错误');
+  try {
+    const result = await downloader.buildSessionZip(date);
+    db.log('admin', 'download.zip', JSON.stringify({ date, files: result.manifest.length, errors: result.errors.length }), clientIp(req), req.headers['user-agent'] || '');
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="TSongsSXZ-${date}.zip"`);
+    return res.end(result.buffer);
+  } catch (err) {
+    db.log('admin', 'download.zip.fail', err.message, clientIp(req), req.headers['user-agent'] || '');
+    return fail(res, 500, `打包失败：${err.message}`);
+  }
+});
+
+app.get('/api/admin/download/song/:id', authAdmin, async (req, res) => {
+  const item = db.getSubmission(Number(req.params.id));
+  if (!item) return fail(res, 404, '记录不存在');
+  try {
+    await downloader.streamSong({ ...item, sourceSongId: item.sourceSongId, id: item.sourceSongId }, res);
+    db.log('admin', 'download.song', JSON.stringify({ id: item.id, song: item.songName }), clientIp(req), req.headers['user-agent'] || '');
+  } catch (err) {
+    if (!res.headersSent) fail(res, 502, `下载失败：${err.message}`);
+  }
+});
+
+/* ---------------- 页面与静态资源 ---------------- */
+
+app.get('/', (req, res) => res.redirect('/song.html'));
+
+app.get('/song.html', (req, res) => {
+  const page = db.activePage();
+  if (page) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(page.html);
+  }
+  return res.sendFile(path.join(WEB_DIR, 'song.html'));
+});
+
+app.get('/admin.html', (req, res) => res.sendFile(path.join(WEB_DIR, 'admin.html')));
+app.use('/client-crypto.js', express.static(path.join(ROOT, 'views', 'client-crypto.js'), { maxAge: 0 }));
+app.use('/vendor/katex', express.static(path.join(ROOT, 'node_modules', 'katex', 'dist'), { maxAge: '7d', immutable: true }));
+app.use('/assets', express.static(path.join(WEB_DIR, 'assets'), { maxAge: '1h' }));
+
+/* ---------------- 兜底 ---------------- */
+
+app.use((req, res) => fail(res, 404, '接口不存在'));
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.type === 'entity.too.large' ? 413 : 500;
+  db.log(actorOf(req), 'error', String(err.message || err).slice(0, 300), clientIp(req), req.headers['user-agent'] || '');
+  return fail(res, status, status === 413 ? '请求体过大' : '服务器内部错误');
+});
+
+/* ---------------- 后台任务 ---------------- */
+
+const autoPublishLock = new Mutex();
+
+function autoPublishTick() {
+  autoPublishLock.run(async () => {
+    const cfg = db.getConfig();
+    const now = new Date();
+    const sessionDate = logicalDate(now, cfg);
+    if (beforeDeadline(now, cfg)) return;
+    if (db.getPublication(sessionDate)) {
+      if (!db.getMeta('autoDownload:' + sessionDate)) {
+        downloader.enqueueSession(sessionDate, { requestedBy: 'system' });
+        db.setMeta('autoDownload:' + sessionDate, String(Date.now()));
+      }
+      return;
+    }
+    const submissions = db.listSessionCandidates(sessionDate);
+    if (!submissions.length) return;
+    let items = db.listSelections(sessionDate);
+    let seed = items[0]?.seed || '';
+    if (!items.length) {
+      seed = crypto.randomBytes(8).toString('hex');
+      const picked = selectPlaylist({ submissions, config: cfg, now, seed, isBlacklisted: db.isBlacklisted });
+      for (const item of picked.items) {
+        db.addSelection({ sessionDate, submissionId: item.id, rank: item.rank, adminPicked: item.adminPicked, weight: item.weight, source: 'auto', seed });
+      }
+      items = db.listSelections(sessionDate);
+    }
+    if (!items.length) return;
+    db.publish(sessionDate, {
+      showTarget: cfg.showTarget, showBlessing: cfg.showBlessing, seed,
+      snapshot: items.map((item) => ({
+        rank: item.rank, songName: item.songName, singer: item.singer, platform: item.platform,
+        adminPicked: item.adminPicked, target: item.target, blessing: item.blessing,
+      })),
+    });
+    downloader.enqueueSession(sessionDate, { requestedBy: 'system' });
+    db.setMeta('autoDownload:' + sessionDate, String(Date.now()));
+    db.log('system', 'playlist.autopublish', JSON.stringify({ date: sessionDate, count: items.length, seed }), 'server', '');
+  }).catch((err) => db.log('system', 'playlist.autopublish.fail', err.message, 'server', ''));
+}
+
+function cleanupTick() {
+  const cfg = db.getConfig();
+  try { db.cleanupLogs({ retentionDays: cfg.logRetentionDays, maxRows: cfg.logMaxRows }); } catch { /* ignore */ }
+}
+
+/* ---------------- 启动 ---------------- */
+
+auth.initAdminAuth();
+downloader.start();
+updater.startScheduler();
+setInterval(autoPublishTick, 30_000).unref?.();
+setInterval(cleanupTick, 6 * 3600_000).unref?.();
+setTimeout(cleanupTick, 15_000).unref?.();
+
+const server = app.listen(SERVER.port, SERVER.host, () => {
+  db.log('system', 'server.start', JSON.stringify({ version: VERSION, port: SERVER.port, host: SERVER.host }), 'server', '');
+  console.log(`TSongsSXZ ${VERSION} listening on http://${SERVER.host}:${server.address().port}`);
+});
+
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.requestTimeout = 120_000;
+
+function shutdown(signal) {
+  db.log('system', 'server.stop', signal, 'server', '');
+  db.flushLogs();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref?.();
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+module.exports = app;

@@ -2,10 +2,11 @@
 
 const meting = ['https://api.qijieya.cn/meting/', 'https://api.injahow.cn/meting/'];
 
-function get(base, params, fetcher, headers, redirect = 'follow') {
+function get(base, params, fetcher, headers, redirect = 'follow', signal) {
   const url = new URL(base);
   url.search = new URLSearchParams(params);
-  return fetcher(url, { headers, redirect, signal: AbortSignal.timeout(12000) });
+  const timeout = AbortSignal.timeout(12000);
+  return fetcher(url, { headers, redirect, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
 }
 
 async function json(base, params, fetcher, headers) {
@@ -58,7 +59,8 @@ async function search(src, kw, fetcher) {
   throw new Error('Unknown music provider');
 }
 
-async function* audio(src, id, fetcher) {
+async function* audio(src, id, fetcher, range = '', signal) {
+  const headers = range ? { Range: range } : {};
   if (src === 'joox') {
     const match = /^([1-9]|1[0-2])-([\w-]+)$/.exec(id);
     if (!match) throw new Error('Invalid JOOX id');
@@ -69,13 +71,14 @@ async function* audio(src, id, fetcher) {
       let url;
       try { url = new URL(value); } catch { continue; }
       if (url.protocol !== 'https:' || !/(^|\.)joox\.com$/i.test(url.hostname) || url.username || url.password || url.port) continue;
-      try { yield await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(15000) }); } catch { /* try next link */ }
+      const timeout = AbortSignal.timeout(15000);
+      try { yield await fetcher(url, { headers, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout }); } catch { /* try next link */ }
     }
     return;
   }
   for (const base of meting) {
     try {
-      yield await get(base, { server: src === 'qq' ? 'tencent' : src, type: 'url', id: src === 'kuwo' ? id.replace(/^MUSIC_/, '') : id }, fetcher);
+      yield await get(base, { server: src === 'qq' ? 'tencent' : src, type: 'url', id: src === 'kuwo' ? id.replace(/^MUSIC_/, '') : id }, fetcher, headers, 'follow', signal);
     } catch { /* try backup provider */ }
   }
 }
