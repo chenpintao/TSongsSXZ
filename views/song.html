@@ -1515,8 +1515,10 @@
     width: 100%;
     height: 100%;
     pointer-events: none;
+    touch-action: none;
   }
   html.perf-lite #fxCanvas { display: none; }
+  html.fx-on body { touch-action: none; }
   html.perf-lite .atmos::before,
   html.perf-lite .scanline { display: none; }
   html.perf-lite .page.active,
@@ -2079,7 +2081,7 @@
   'use strict';
 
   var PAGE_VERSION = 'v2';
-  const TRUSTED_HASHES = { v2: '48375833d0cfd65a9f5ecd66adef0fdd2e9b97566b2ec8182b368624901ea65a' };
+  const TRUSTED_HASHES = { v2: '92f553efdc9f27cc9172ee3bbd687f989ee73d2686f987116ac686808ea51b4a' };
 
   var state = {
     devMode: false,
@@ -2895,23 +2897,33 @@
 
   /* ── 触控特效：点击音符 + 滑动五线谱收束 ── */
   var FX_CONFIG = {
+    colors: { gold: 42, cyan: 184, lilac: 276 },
     maxNotes: 90,
     maxStrokes: 8,
-    maxPoints: 64,
+    maxPoints: 60,
+    bands: 5,
+    waveAmplitude: 5,
+    waveLength: 48,
     noteLife: 1500,
     noteRise: 96,
     noteScaleFrom: 1.25,
     noteScaleTo: 0.35,
     noteAlpha: 0.92,
-    staffLife: 2200,
-    convergeDuration: 900,
-    fadeDuration: 650,
+    staffLife: 420,
+    noteInterval: 100,
     staffSpacing: 9,
     staffWidth: 1.15,
     staffAlpha: 0.62,
     sway: 7,
-    density: 0.34
+    density: 0.34,
+    maxPooledPoints: 512
   };
+
+  var staffColors = Array.from({length: FX_CONFIG.bands}, function (_, i) {
+    var t = i/(FX_CONFIG.bands-1), c = FX_CONFIG.colors;
+    var hue = t <= 0.5 ? c.gold+(c.cyan-c.gold)*2*t : c.cyan+(c.lilac-c.cyan)*(2*t-1);
+    return 'hsl('+hue+',60%,58%)';
+  });
 
   var fx = {
     enabled: false,
@@ -2925,6 +2937,8 @@
     freeNotes: [],
     strokes: [],
     freeStrokes: [],
+    freePoints: [],
+    pointCount: 0,
     pointer: null,
     raf: 0,
     last: 0
@@ -2952,6 +2966,28 @@
     if (fx.freeNotes.length) return fx.freeNotes.pop();
     if (fx.notes.length >= FX_CONFIG.maxNotes) return null;
     return {};
+  }
+
+  function acquirePoint(x, y) {
+    var point = fx.freePoints.pop();
+    if (!point) point = {};
+    point.x = x;
+    point.wave = 0;
+    point.born = performance.now();
+    point.y = y;
+    fx.pointCount += 1;
+    return point;
+  }
+
+  function releasePoint(point) {
+    fx.pointCount = Math.max(0, fx.pointCount - 1);
+    if (fx.freePoints.length < FX_CONFIG.maxPooledPoints) fx.freePoints.push(point);
+  }
+
+  function releaseStrokePoints(stroke) {
+    if (!stroke.points) return;
+    for (var i = 0; i < stroke.points.length; i += 1) releasePoint(stroke.points[i]);
+    stroke.points.length = 0;
   }
 
   function spawnNote(x, y, options) {
@@ -2998,10 +3034,11 @@
   function startStroke(x, y) {
     var stroke = acquireStroke();
     if (!stroke) return null;
-    stroke.points = [{ x: x, y: y }];
+    stroke.points = stroke.points || [];
+    stroke.points.push(acquirePoint(x, y));
     stroke.born = performance.now();
     stroke.releaseAt = 0;
-    stroke.spacing = FX_CONFIG.staffSpacing;
+    stroke.lastNote = stroke.born;
     stroke.speed = 0;
     stroke.hue = 0;
     fx.strokes.push(stroke);
@@ -3016,19 +3053,22 @@
     var last = pts[pts.length - 1];
     var dist = Math.hypot(x - last.x, y - last.y);
     if (dist < 3) return;
-    if (pts.length >= FX_CONFIG.maxPoints) pts.shift();
-    pts.push({ x: x, y: y });
-    p.stroke.speed = Math.min(26, dist * 2.2);
-    p.stroke.spacing = FX_CONFIG.staffSpacing + Math.min(5, p.stroke.speed * 0.22);
-    if (Math.random() < FX_CONFIG.density) {
+    var elapsed = Math.max(8, performance.now() - p.lastMoveAt);
+    p.stroke.speed = Math.min(26, dist / elapsed * 16);
+    p.lastMoveAt = performance.now();
+    if (pts.length >= FX_CONFIG.maxPoints) releasePoint(pts.shift());
+    var point = acquirePoint(x, y);
+    point.wave = FX_CONFIG.waveAmplitude * p.stroke.speed / 26 * Math.sin((p.distance += dist) / FX_CONFIG.waveLength);
+    pts.push(point);
+    if (point.born - p.stroke.lastNote >= FX_CONFIG.noteInterval && Math.random() < FX_CONFIG.density * (0.55 + p.stroke.speed / 26)) {
+      p.stroke.lastNote = point.born;
       spawnNote(x + (Math.random() * 2 - 1) * 14, y + (Math.random() * 2 - 1) * 14,
         { small: true, pressure: 0.3 + Math.min(0.6, p.stroke.speed / 30) });
     }
   }
 
-  function endStroke() {
-    var p = fx.pointer;
-    if (p && p.stroke) p.stroke.releaseAt = performance.now();
+  function endStroke(stroke) {
+    if (stroke) stroke.releaseAt = performance.now();
   }
 
   function clamp01(v) { return Math.max(0, Math.min(1, v)); }
@@ -3078,72 +3118,58 @@
 
   function drawStroke(ctx, stroke, now) {
     var pts = stroke.points;
-    if (!pts || pts.length < 2) return true;
-    var released = stroke.releaseAt > 0;
-    var age = released ? now - stroke.releaseAt : 0;
-    var converge = released ? clamp01(age / FX_CONFIG.convergeDuration) : 0;
-    var fade = released
-      ? clamp01(1 - Math.max(0, age - FX_CONFIG.convergeDuration) / FX_CONFIG.fadeDuration)
-      : 1;
-    if (fade <= 0) return true;
+    var cutoff = now - FX_CONFIG.staffLife;
+    if (pts[pts.length-1].born <= cutoff) {
+      if (fx.pointer && fx.pointer.stroke === stroke) fx.pointer.stroke = null;
+      return true;
+    }
+    if (pts.length < 2) return !!stroke.releaseAt;
+    // Keep one older anchor; clip inside its segment so the tail slides between samples.
+    while (pts.length > 2 && pts[1].born <= cutoff) releasePoint(pts.shift());
+    var first = pts[0], second = pts[1];
+    var clip = clamp01((cutoff-first.born)/Math.max(0.001,second.born-first.born));
 
     var n = pts.length;
-    var gradient = ctx.createLinearGradient(pts[0].x, pts[0].y, pts[n - 1].x, pts[n - 1].y);
-    gradient.addColorStop(0, '#c9a227');
-    gradient.addColorStop(0.55, '#3f9f9b');
-    gradient.addColorStop(1, '#9a7bc8');
-
-    // 计算每个点的法线，保证 5 条线沿轨迹平行展开。
-    var normals = [];
-    for (var i = 0; i < n; i += 1) {
-      var a = pts[Math.max(0, i - 1)];
-      var b = pts[Math.min(n - 1, i + 1)];
-      var dx = b.x - a.x;
-      var dy = b.y - a.y;
-      var len = Math.hypot(dx, dy) || 1;
-      normals.push({ x: -dy / len, y: dx / len });
-    }
-
     ctx.save();
-    ctx.globalAlpha = FX_CONFIG.staffAlpha * fade * (0.65 + 0.35 * (1 - converge));
-    ctx.strokeStyle = gradient;
+    ctx.globalAlpha = FX_CONFIG.staffAlpha;
     ctx.lineWidth = FX_CONFIG.staffWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 尾端先收拢：tailness 从 0（首端）到 1（尾端）。
-    for (var k = -2; k <= 2; k += 1) {
-      ctx.beginPath();
-      for (var j = 0; j < n; j += 1) {
-        var tailness = n > 1 ? j / (n - 1) : 0;
-        var collapse = clamp01((converge - (1 - tailness)) / 0.22);
-        var local = stroke.spacing * (1 - collapse);
-        var x = pts[j].x + normals[j].x * k * local;
-        var y = pts[j].y + normals[j].y * k * local;
-        if (j === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
+    for (var j = 0; j < n; j++) {
+      var a = pts[Math.max(0, j-1)], b = pts[Math.min(n-1, j+1)], p = pts[j];
+      var dx = b.x-a.x, dy = b.y-a.y, length = Math.hypot(dx,dy) || 1;
+      var life = clamp01((p.born-cutoff)/FX_CONFIG.staffLife);
+      var gap = FX_CONFIG.staffSpacing * life * (2-life);
+      p.cx = p.x + (j===0 ? clip*(second.x-p.x) : 0) - dy/length*p.wave*life;
+      p.cy = p.y + (j===0 ? clip*(second.y-p.y) : 0) + dx/length*p.wave*life;
+      p.ox = -dy/length*gap; p.oy = dx/length*gap;
     }
-
-    // 收束到一条线后，沿轨迹点亮一次，形成“卷拢”的收尾。
-    if (converge > 0.55) {
-      ctx.globalAlpha = FX_CONFIG.staffAlpha * fade * (converge - 0.55) * 1.4;
-      ctx.strokeStyle = '#c9a227';
-      ctx.beginPath();
-      for (var m = 0; m < n; m += 1) {
-        if (m === 0) ctx.moveTo(pts[m].x, pts[m].y);
-        else ctx.lineTo(pts[m].x, pts[m].y);
+    var lanes = 2;
+    for (var k = -lanes; k <= lanes; k++) {
+      var px = pts[0].cx+k*pts[0].ox, py = pts[0].cy+k*pts[0].oy;
+      var mx = px, my = py, band = -1;
+      for (var i = 1; i < n; i++) {
+        var strength = clamp01((pts[i].born-cutoff)/FX_CONFIG.staffLife);
+        var color = Math.round(strength*(staffColors.length-1));
+        if (color !== band) {
+          if (band >= 0) ctx.stroke();
+          ctx.strokeStyle = staffColors[color]; band = color;
+          ctx.globalAlpha = FX_CONFIG.staffAlpha * (0.1+0.9*color/(staffColors.length-1));
+          ctx.beginPath(); ctx.moveTo(mx,my);
+        }
+        var x = pts[i].cx+k*pts[i].ox, y = pts[i].cy+k*pts[i].oy;
+        mx = (px+x)/2; my = (py+y)/2;
+        ctx.quadraticCurveTo(px,py,mx,my); px=x; py=y;
       }
-      ctx.stroke();
+      ctx.lineTo(px,py); ctx.stroke();
     }
     ctx.restore();
-    return released && age > FX_CONFIG.convergeDuration + FX_CONFIG.fadeDuration;
+    return false;
   }
 
   function fxTick(now) {
-    var dt = Math.min(64, Math.max(0, now - fx.last));
-    fx.last = now;
+    var frameStart = performance.now();
     var ctx = fx.ctx;
     if (!ctx) { fx.raf = 0; return; }
     ctx.clearRect(0, 0, fx.w, fx.h);
@@ -3151,7 +3177,7 @@
     for (var i = fx.strokes.length - 1; i >= 0; i -= 1) {
       if (drawStroke(ctx, fx.strokes[i], now)) {
         var stroke = fx.strokes.splice(i, 1)[0];
-        stroke.points = null;
+        releaseStrokePoints(stroke);
         fx.freeStrokes.push(stroke);
       }
     }
@@ -3170,13 +3196,12 @@
       fx.raf = 0;
       ctx.clearRect(0, 0, fx.w, fx.h);
     }
-    void dt;
+    fx.slowFrames = performance.now() - frameStart > 16 ? (fx.slowFrames || 0) + 1 : 0;
+    if (fx.slowFrames >= 8) setPerfLite();
   }
 
   function onFxPointerDown(event) {
-    if (!fx.enabled) return;
-    if (event.target && event.target.closest
-      && event.target.closest('button,input,textarea,select,a,label,[contenteditable]')) return;
+    if (!fx.enabled || fx.pointer) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     fx.pointer = {
       id: event.pointerId,
@@ -3186,8 +3211,9 @@
       y: event.clientY,
       startedAt: Date.now(),
       pressure: Math.max(0.25, Number(event.pressure) || 0.45),
-      moved: false,
-      stroke: null
+      moved: false, distance: 0,
+      stroke: null,
+      lastMoveAt: performance.now()
     };
   }
 
@@ -3199,6 +3225,7 @@
       p.stroke = startStroke(p.sx, p.sy);
     }
     if (!p.moved) return;
+    if (!p.stroke) p.stroke = startStroke(p.x, p.y);
     if (event.cancelable) event.preventDefault();
     addStrokePoint(event.clientX, event.clientY);
     p.x = event.clientX;
@@ -3211,9 +3238,9 @@
     fx.pointer = null;
     var held = Date.now() - p.startedAt;
     if (p.stroke) {
-      endStroke();
-    } else if (event.type !== 'pointercancel' && held < 650) {
-      clickBurst(p.sx, p.sy, p.pressure, held);
+      endStroke(p.stroke);
+    } else if (event.type !== 'pointercancel' && !p.moved) {
+      clickBurst(p.sx, p.sy, Math.min(1.5,p.pressure+held/1000), held);
     }
   }
 
@@ -3223,9 +3250,11 @@
 
   function setPerfLite() {
     document.documentElement.classList.add('perf-lite');
+    removeFxListeners();
     fx.enabled = false;
     fx.pointer = null;
     if (fx.raf) { cancelAnimationFrame(fx.raf); fx.raf = 0; }
+    for (var i = 0; i < fx.strokes.length; i += 1) releaseStrokePoints(fx.strokes[i]);
     fx.notes.length = 0;
     fx.strokes.length = 0;
     if (fx.ctx && fx.canvas) fx.ctx.clearRect(0, 0, fx.w, fx.h);
@@ -3241,40 +3270,56 @@
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) lite = true;
     if (lite) setPerfLite();
 
-    var frames = 0;
-    var last = performance.now();
-    var strikes = 0;
-    function tick(now) {
-      frames += 1;
-      var span = now - last;
-      if (span >= 2000) {
-        var fps = frames * 1000 / span;
-        if (fps < 42) strikes += 1;
-        else strikes = Math.max(0, strikes - 1);
-        if (!lite && strikes >= 2) { lite = true; setPerfLite(); }
-        frames = 0;
-        last = now;
-      }
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
   }
 
+  function removeFxListeners() {
+    document.documentElement.classList.remove('fx-on');
+    window.removeEventListener('resize', fxResize);
+    window.removeEventListener('pointerdown', onFxPointerDown);
+    window.removeEventListener('pointermove', onFxPointerMove);
+    window.removeEventListener('pointerup', onFxPointerUp);
+    window.removeEventListener('pointercancel', onFxPointerUp);
+    document.removeEventListener('touchmove', preventFxScroll);
+  }
+
+  function toggleEffect(enabled) {
+    if (!fx.canvas) fx.canvas = document.getElementById('fxCanvas');
+    if (!fx.canvas) return false;
+    if (!fx.ctx) fx.ctx = fx.canvas.getContext('2d');
+    if (!fx.ctx) return false;
+    if (enabled) {
+      if (fx.enabled || document.documentElement.classList.contains('perf-lite')) return false;
+      fx.ready = true;
+      fx.enabled = true;
+      document.documentElement.classList.add('fx-on');
+      fxResize();
+      window.addEventListener('resize', fxResize);
+      window.addEventListener('pointerdown', onFxPointerDown, { passive: true });
+      window.addEventListener('pointermove', onFxPointerMove, { passive: false });
+      window.addEventListener('pointerup', onFxPointerUp, { passive: true });
+      window.addEventListener('pointercancel', onFxPointerUp, { passive: true });
+      document.addEventListener('touchmove', preventFxScroll, { passive: false });
+      return true;
+    }
+    if (!fx.enabled && !fx.raf) return false;
+    fx.enabled = false;
+    fx.pointer = null;
+    removeFxListeners();
+    if (fx.raf) { cancelAnimationFrame(fx.raf); fx.raf = 0; }
+    for (var i = 0; i < fx.strokes.length; i += 1) releaseStrokePoints(fx.strokes[i]);
+    fx.strokes.length = 0;
+    fx.notes.length = 0;
+    if (fx.ctx) fx.ctx.clearRect(0, 0, fx.w, fx.h);
+    return true;
+  }
+
+  window.toggleEffect = toggleEffect;
+
   function initFx(enabled) {
-    if (!enabled || fx.ready || document.documentElement.classList.contains('perf-lite')) return;
+    if (!enabled || fx.enabled || document.documentElement.classList.contains('perf-lite')) return;
     fx.canvas = document.getElementById('fxCanvas');
     if (!fx.canvas) return;
-    fx.ctx = fx.canvas.getContext('2d');
-    if (!fx.ctx) return;
-    fx.ready = true;
-    fx.enabled = true;
-    fxResize();
-    window.addEventListener('resize', fxResize);
-    window.addEventListener('pointerdown', onFxPointerDown, { passive: true });
-    window.addEventListener('pointermove', onFxPointerMove, { passive: false });
-    window.addEventListener('pointerup', onFxPointerUp, { passive: true });
-    window.addEventListener('pointercancel', onFxPointerUp, { passive: true });
-    document.addEventListener('touchmove', preventFxScroll, { passive: false });
+    toggleEffect(true);
   }
 
   function openPlaylist() {
@@ -3424,6 +3469,7 @@
     try {
       var status = await api('/api/status');
       state.status = status;
+      toggleEffect(status.touchEffects !== false);
       state.remaining = typeof status.remainingToday === 'number' ? status.remainingToday : state.remaining;
       setPhase(status.phase);
       renderPhase();
@@ -3451,6 +3497,7 @@
 
     try {
       var status = await plainFetch('/api/status');
+      toggleEffect(status.touchEffects !== false);
       state.devMode = Boolean(status.devMode);
       setPhase(status.phase);
 
@@ -3470,7 +3517,6 @@
       state.sessionReady = true;
 
       await refreshStatus();
-      initFx(state.status ? state.status.touchEffects !== false : true);
       setInterval(function () {
         if (state.sessionReady && !state.submitting) refreshStatus();
       }, 30000);
