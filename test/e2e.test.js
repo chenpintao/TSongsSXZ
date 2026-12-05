@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { seal, open } = require('../server/transport');
+const { PAGE_KEY, normalizeForHash } = require('../server/config');
 
 test('isolated API flow: encrypted request, selection, publication, notices and queue', { timeout: 25000 }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'tsongs-e2e-'));
@@ -42,6 +43,12 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
       assert.equal(response.status, 200, route + ': ' + JSON.stringify(data));
       return data;
     }
+    const latest = await api('/api/latest-page');
+    assert.match(latest.sig, /^[a-f0-9]{64}$/);
+    assert.equal(latest.sig, crypto.createHmac('sha256', PAGE_KEY)
+      .update(latest.version + '|' + latest.hash).digest('hex'));
+    assert.equal(crypto.createHash('sha256').update(normalizeForHash(latest.html)).digest('hex'), latest.hash);
+
     const challenge = await api('/api/admin/challenge');
     const verifier = crypto.pbkdf2Sync('e2e-password', Buffer.from(challenge.salt, 'base64'), challenge.iterations, 32, 'sha256');
     const proof = crypto.createHmac('sha256', verifier).update(challenge.challenge).digest('base64url');

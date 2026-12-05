@@ -11,7 +11,7 @@
 
 const { encrypt, hashUid } = require('./secure');
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 function tableExists(db, name) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
@@ -190,6 +190,15 @@ function createFresh(db) {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_download_records_date ON download_records(session_date);
+
+    CREATE TABLE IF NOT EXISTS likes (
+      session_date TEXT NOT NULL,
+      submission_id INTEGER NOT NULL,
+      uid_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (session_date, submission_id, uid_hash)
+    );
+    CREATE INDEX IF NOT EXISTS idx_likes_date ON likes(session_date, submission_id);
   `);
 }
 

@@ -324,7 +324,25 @@
 <!-- LOCAL_CRYPTO_END -->
 <script>
   const server = 'http://127.0.0.1:3000';
-  const trustedHash = '917029f4bd79e31dc7a0e57bd653c539f7bec8cc20bc81821d5b29da9ff72216';
+  // 数字密钥：只用于校验服务端返回的“版本号 + 页面哈希”签名。
+  // 修改时必须同步设置服务端 TSONGS_PAGE_KEY。
+  const PAGE_KEY = 12042026;
+
+  function bytesToHex(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 1) out += ('0' + bytes[i].toString(16)).slice(-2);
+    return out;
+  }
+
+  function normalizeForHash(html) {
+    return String(html).replace(/const\s+TRUSTED_HASHES\s*=\s*\{[\s\S]*?\};/, 'const TRUSTED_HASHES = {};');
+  }
+
+  function pageSignature(version, hash) {
+    var input = TSongsCrypto.utf8(String(version) + '|' + String(hash));
+    return bytesToHex(TSongsCrypto.hmacSha256(PAGE_KEY, input));
+  }
+
   document.getElementById('exit').onclick = function () {
     if (window.TSongsBridge && window.TSongsBridge.exit) window.TSongsBridge.exit();
     else if (window.TSongsBridge && window.TSongsBridge.close) window.TSongsBridge.close();
@@ -340,11 +358,19 @@
       }
       const response = await fetch(server + '/api/latest-page', { signal: controller.signal, cache: 'no-store', redirect: 'error' });
       if (!response.ok) throw new Error('服务器响应异常');
-      const { html } = await response.json();
+      const data = await response.json();
+      const html = data && data.html;
+      const version = String((data && data.version) || '');
+      const expectedHash = String((data && data.hash) || '').toLowerCase();
+      const signature = String((data && data.sig) || '').toLowerCase();
       if (typeof html !== 'string' || html.length < 500) throw new Error('页面内容异常');
-      const hash = TSongsCrypto.sha256Hex(html);
-      if (trustedHash === 'BUILD_HASH' || hash !== trustedHash) {
-        document.getElementById('status').textContent = '页面版本未通过校验，请获取新版入口文件。';
+      if (!version || !/^[a-f0-9]{64}$/.test(expectedHash) || !/^[a-f0-9]{64}$/.test(signature)) {
+        document.getElementById('status').textContent = '页面版本缺少有效签名，请检查服务端配置。';
+        return;
+      }
+      const actualHash = TSongsCrypto.sha256Hex(normalizeForHash(html)).toLowerCase();
+      if (actualHash !== expectedHash || pageSignature(version, expectedHash) !== signature) {
+        document.getElementById('status').textContent = '页面版本未通过校验，请检查服务端或入口密钥。';
         return;
       }
       const base = '<base href="' + server.replace(/"/g, '&quot;') + '/">';

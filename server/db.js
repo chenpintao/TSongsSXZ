@@ -127,7 +127,7 @@ function insertSubmission(data) {
 
 function decryptSubmission(row) {
   if (!row) return null;
-  return {
+  const item = {
     id: Number(row.id),
     sessionDate: row.session_date,
     songName: row.song_name,
@@ -146,6 +146,9 @@ function decryptSubmission(row) {
     riskNote: row.risk_note || '',
     adminRemoved: Boolean(row.admin_removed),
   };
+  // 内部算法与冷却期判断需要 uid 哈希，但绝不能被 JSON 序列化到接口响应里。
+  Object.defineProperty(item, 'uidHash', { value: row.uid_hash, enumerable: false });
+  return item;
 }
 
 function getSubmission(id) {
@@ -444,6 +447,63 @@ function publish(sessionDate, { showTarget, showBlessing, seed, snapshot }) {
   return getPublication(sessionDate);
 }
 
+function latestPublicationBefore(sessionDate) {
+  const row = db.prepare('SELECT * FROM publications WHERE session_date < ? ORDER BY session_date DESC LIMIT 1')
+    .get(String(sessionDate));
+  if (!row) return null;
+  return {
+    sessionDate: row.session_date,
+    publishedAt: Number(row.published_at),
+    showTarget: Boolean(row.show_target),
+    showBlessing: Boolean(row.show_blessing),
+    seed: row.seed,
+    snapshot: decryptJSON(row.snapshot, []),
+  };
+}
+
+function listUserSessionSubmissions(uidHash, sessionDate) {
+  return db.prepare('SELECT * FROM submissions WHERE uid_hash=? AND session_date=? AND admin_removed=0')
+    .all(String(uidHash), String(sessionDate)).map(decryptSubmission);
+}
+
+/* ---------------- 爱听（点赞） ---------------- */
+
+function toggleLike({ sessionDate, submissionId, uidHash, now = Date.now() }) {
+  return withTransaction(() => {
+    const date = String(sessionDate);
+    const id = Number(submissionId);
+    const uid = String(uidHash);
+    const existing = db.prepare('SELECT 1 FROM likes WHERE session_date=? AND submission_id=? AND uid_hash=?')
+      .get(date, id, uid);
+    let liked;
+    if (existing) {
+      db.prepare('DELETE FROM likes WHERE session_date=? AND submission_id=? AND uid_hash=?').run(date, id, uid);
+      liked = false;
+    } else {
+      db.prepare('INSERT INTO likes(session_date,submission_id,uid_hash,created_at) VALUES(?,?,?,?)')
+        .run(date, id, uid, Number(now));
+      liked = true;
+    }
+    const count = Number(db.prepare('SELECT COUNT(*) AS n FROM likes WHERE session_date=? AND submission_id=?')
+      .get(date, id)?.n || 0);
+    return { liked, count };
+  });
+}
+
+function likeCounts(sessionDate) {
+  const rows = db.prepare('SELECT submission_id, COUNT(*) AS n FROM likes WHERE session_date=? GROUP BY submission_id')
+    .all(String(sessionDate));
+  const map = new Map();
+  for (const row of rows) map.set(Number(row.submission_id), Number(row.n));
+  return map;
+}
+
+function userLikes(sessionDate, uidHash) {
+  const rows = db.prepare('SELECT submission_id FROM likes WHERE session_date=? AND uid_hash=?')
+    .all(String(sessionDate), String(uidHash));
+  return new Set(rows.map((row) => Number(row.submission_id)));
+}
+
 /* ---------------- 缓存 / 页面 ---------------- */
 
 function cacheGet(key) {
@@ -601,7 +661,8 @@ module.exports = {
   listNotices, getNotice, createNotice, updateNotice, removeNotice,
   log, flushLogs, getLogs, verifyLogChain, cleanupLogs,
   addSelection, clearSelections, listSelections, removeSelection,
-  getPublication, publish,
+  getPublication, publish, latestPublicationBefore, listUserSessionSubmissions,
+  toggleLike, likeCounts, userLikes,
   cacheGet, cacheSet, savePage, activePage,
   getAdminAuth, setAdminAuth,
   enqueueDownload, claimDownload, updateDownload, updateDownloadSource, listDownloads,

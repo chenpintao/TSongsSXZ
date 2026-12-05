@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 const {
-  ROOT, WEB_DIR, VERSION, SERVER, SECRETS, FLAGS, MUSIC_PLATFORMS,
+  ROOT, WEB_DIR, VERSION, PAGE_KEY, SERVER, SECRETS, FLAGS, MUSIC_PLATFORMS,
   normalizeForHash, logicalDate, inOpenWindow, sessionDeadline, beforeDeadline, nextWindowStart, parseHHMM,
+  normalizeDays,
 } = require('./config');
 const db = require('./db');
 const secure = require('./secure');
@@ -29,6 +30,7 @@ app.set('trust proxy', process.env.TRUST_PROXY === '1');
 const submitLock = new KeyedMutex();
 const dateLock = new KeyedMutex();
 const configLock = new Mutex();
+const likeLock = new KeyedMutex();
 
 /* ---------------- 基础工具 ---------------- */
 
@@ -78,6 +80,16 @@ function hashPage(html) {
   return crypto.createHash('sha256').update(normalizeForHash(html)).digest('hex');
 }
 
+/**
+ * 给“网页版本号 + 页面哈希”签名。
+ * 入口文件用同一个数字密钥和版本号自行计算，不依赖打包时写死的哈希。
+ */
+function pageSignature(version, hash) {
+  return crypto.createHmac('sha256', String(PAGE_KEY))
+    .update(`${String(version)}|${String(hash)}`)
+    .digest('hex');
+}
+
 function readView(name) {
   return fs.readFileSync(path.join(WEB_DIR, name), 'utf8');
 }
@@ -91,6 +103,24 @@ function phaseOf(cfg, now = new Date()) {
   return 'cutoff';
 }
 
+/**
+ * 冷却期：只有上一轮已发布歌单里仍有该用户的歌，才判定本轮进入冷却。
+ * 管理员在抽歌后把歌曲移出歌单，就不会再阻止该用户。
+ */
+function userCooldown(uidHash, sessionDate) {
+  const publication = db.latestPublicationBefore(sessionDate);
+  if (!publication) return null;
+  const age = Date.now() - Number(publication.publishedAt || 0);
+  if (age > 7 * 24 * 3600 * 1000) return null;
+  const snapshot = Array.isArray(publication.snapshot) ? publication.snapshot : [];
+  if (!snapshot.length) return null;
+  const snapIds = new Set(snapshot.map((item) => Number(item.submissionId || item.id)).filter(Boolean));
+  const snapSongs = new Set(snapshot.map((item) => String(item.songName || '')));
+  const mine = db.listUserSessionSubmissions(uidHash, publication.sessionDate);
+  const hit = mine.some((item) => snapIds.has(Number(item.id)) || snapSongs.has(String(item.songName)));
+  return hit ? { from: publication.sessionDate, publishedAt: publication.publishedAt } : null;
+}
+
 function publicStatus(req) {
   const cfg = db.getConfig();
   const now = new Date();
@@ -102,6 +132,7 @@ function publicStatus(req) {
     const used = db.countUserSubmissions(user.uidHash, sessionDate);
     remainingToday = Math.max(0, Number(cfg.dailyLimit) - used);
   }
+  const cooldown = user ? userCooldown(user.uidHash, sessionDate) : null;
   return {
     version: VERSION,
     serverTime: Date.now(),
@@ -116,6 +147,9 @@ function publicStatus(req) {
     showBlessing: Boolean(cfg.showBlessing),
     dailyLimit: Number(cfg.dailyLimit),
     remainingToday,
+    cooldown: Boolean(cooldown),
+    cooldownFrom: cooldown ? cooldown.from : '',
+    touchEffects: cfg.touchEffects !== false,
     devMode: Boolean(cfg.devMode || FLAGS.devMode),
   };
 }
@@ -289,24 +323,58 @@ app.get('/api/results', (req, res) => {
   const date = String(req.query.date || logicalDate(new Date(), cfg));
   const publication = db.getPublication(date);
   if (!publication) return res.json({ ok: true, published: false, date, items: [] });
-  const items = publication.snapshot.map((item) => ({
-    rank: item.rank,
-    songName: item.songName,
-    singer: item.singer,
-    platform: item.platform,
-    adminPicked: Boolean(item.adminPicked),
-    target: publication.showTarget ? item.target : '',
-    blessing: publication.showBlessing ? item.blessing : '',
-  }));
+  const counts = db.likeCounts(date);
+  const viewer = auth.verifyUser(bearer(req));
+  const liked = viewer ? db.userLikes(date, viewer.uidHash) : new Set();
+  const items = publication.snapshot.map((item) => {
+    const submissionId = Number(item.submissionId || item.id) || null;
+    return {
+      submissionId,
+      rank: item.rank,
+      songName: item.songName,
+      singer: item.singer,
+      platform: item.platform,
+      adminPicked: Boolean(item.adminPicked),
+      target: publication.showTarget ? item.target : '',
+      blessing: publication.showBlessing ? item.blessing : '',
+      likeCount: submissionId ? (counts.get(submissionId) || 0) : 0,
+      liked: Boolean(submissionId && liked.has(submissionId)),
+    };
+  });
   return res.json({ ok: true, published: true, date, publishedAt: publication.publishedAt, seed: publication.seed, items });
+});
+
+app.post('/api/results/:submissionId/like', authUser, async (req, res) => {
+  const cfg = db.getConfig();
+  const date = logicalDate(new Date(), cfg);
+  const publication = db.getPublication(date);
+  if (!publication) return fail(res, 400, '今日歌单尚未发布');
+  const submissionId = Number(req.params.submissionId);
+  const exists = publication.snapshot.some((item) => Number(item.submissionId || item.id) === submissionId);
+  if (!exists) return fail(res, 404, '歌曲不在今日歌单中');
+  try {
+    const result = await likeLock.run(`${date}:${submissionId}:${req.user.uidHash}`, () =>
+      db.toggleLike({ sessionDate: date, submissionId, uidHash: req.user.uidHash }));
+    db.log(actorOf(req), 'playlist.like', JSON.stringify({ date, submissionId, liked: result.liked, count: result.count }), clientIp(req), req.headers['user-agent'] || '');
+    return reply(req, res, 200, result);
+  } catch (err) {
+    return fail(res, 500, `操作失败：${err.message}`);
+  }
 });
 
 app.get('/api/latest-page', (req, res) => {
   const page = db.activePage();
-  if (page) return res.json({ ok: true, version: page.version, hash: page.hash, html: page.html });
+  if (page) {
+    return res.json({
+      ok: true, version: page.version, hash: page.hash,
+      sig: pageSignature(page.version, page.hash), html: page.html,
+    });
+  }
   try {
     const html = readView('song.html');
-    return res.json({ ok: true, version: `file-${VERSION}`, hash: hashPage(html), html });
+    const version = `file-${VERSION}`;
+    const hash = hashPage(html);
+    return res.json({ ok: true, version, hash, sig: pageSignature(version, hash), html });
   } catch {
     return fail(res, 500, '页面尚未构建');
   }
@@ -375,6 +443,9 @@ app.post('/api/songs', authUser, async (req, res) => {
   if (cfg.forcePaused) return fail(res, 403, '点歌已暂停，请稍后再来');
   if (!inOpenWindow(now, cfg)) return fail(res, 403, '当前不在点歌开放时段');
   if (!beforeDeadline(now, cfg)) return fail(res, 403, '本场点歌已截止');
+
+  const cooldown = userCooldown(req.user.uidHash, sessionDate);
+  if (cooldown) return fail(res, 403, '你上一轮的歌曲仍在今日歌单中，本轮进入冷却期');
 
   const body = req.body || {};
   const song = body.song || {};
@@ -568,6 +639,89 @@ app.delete('/api/admin/playlist/:id', authAdmin, (req, res) => {
   return reply(req, res, 200, {});
 });
 
+/** 从剩余候选里加权补抽一首；补抽结果不带管理员标签。 */
+function drawReplacement(sessionDate, existing) {
+  const cfg = db.getConfig();
+  const existingIds = new Set(existing.map((item) => Number(item.id)));
+  const candidates = db.listSessionCandidates(sessionDate)
+    .filter((item) => !existingIds.has(Number(item.id)));
+  if (!candidates.length) return null;
+  const seed = crypto.randomBytes(8).toString('hex');
+  const picked = selectPlaylist({
+    submissions: candidates,
+    config: { ...cfg, dailySongs: 1 },
+    now: new Date(),
+    seed,
+    isBlacklisted: db.isBlacklisted,
+  });
+  const item = picked.items[0];
+  if (!item) return null;
+  db.addSelection({
+    sessionDate, submissionId: item.id, rank: existing.length + 1,
+    adminPicked: false, weight: item.weight, source: 'auto', seed,
+  });
+  return { ...item, seed, source: 'auto' };
+}
+
+/** 取消歌单中的一首、加入黑名单，并手动随机补一首（无管理员标签）。 */
+app.post('/api/admin/playlist/:id/blacklist', authAdmin, (req, res) => {
+  const item = db.getSubmission(Number(req.params.id));
+  if (!item) return fail(res, 404, '记录不存在');
+  const added = db.addBlacklist(item.singer, item.songName, 'admin');
+  db.updateSubmission(item.id, { adminRemoved: true, adminPicked: false });
+  db.removeSelection(item.sessionDate, item.id);
+  const existing = db.listSelections(item.sessionDate);
+  const replacement = drawReplacement(item.sessionDate, existing);
+  db.log('admin', 'playlist.blacklist.swap', JSON.stringify({
+    removed: item.id, song: item.songName, singer: item.singer,
+    blacklistId: added.id, replacement: replacement ? replacement.id : null,
+  }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, {
+    blacklistId: added.id,
+    existed: added.existed,
+    replacement,
+    items: db.listSelections(item.sessionDate),
+  });
+});
+
+/** 管理员手动添加歌曲：进入歌单并带管理员标签。 */
+app.post('/api/admin/playlist/custom', authAdmin, (req, res) => {
+  const cfg = db.getConfig();
+  const singer = String(req.body?.singer || '未知歌手').trim().slice(0, 80) || '未知歌手';
+  const name = String(req.body?.name || '').trim().slice(0, 80);
+  if (!name) return fail(res, 400, '歌名不能为空');
+  if (db.isBlacklisted(singer, name)) return fail(res, 400, '该歌曲在黑名单中');
+  const sessionDate = String(req.body?.date || logicalDate(new Date(), cfg));
+  const existing = db.listSelections(sessionDate);
+  if (existing.length >= 50) return fail(res, 400, '播放列表过长');
+  const platform = MUSIC_PLATFORMS.includes(String(req.body?.platform)) ? String(req.body.platform) : 'mock';
+  const adminUser = db.ensureUser('ADMIN');
+  const submissionId = db.insertSubmission({
+    sessionDate,
+    uidHash: adminUser.uid_hash,
+    uid: 'ADMIN',
+    songName: name,
+    singer,
+    platform,
+    sourceSongId: String(req.body?.sourceSongId || `admin-${Date.now()}`),
+    durationSec: 180,
+    target: '',
+    blessing: '',
+    source: 'admin',
+    credit: 80,
+    srcCredit: 1,
+    submittedAt: Date.now(),
+    status: 'pending',
+    adminPicked: true,
+  });
+  db.addSelection({
+    sessionDate, submissionId, rank: existing.length + 1,
+    adminPicked: true, weight: 0, source: 'admin', seed: '',
+  });
+  db.log('admin', 'playlist.custom', JSON.stringify({ submissionId, name, singer }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { submissionId, items: db.listSelections(sessionDate) });
+});
+
 app.post('/api/admin/select', authAdmin, (req, res) => {
   const cfg = db.getConfig();
   const now = new Date();
@@ -593,6 +747,7 @@ app.post('/api/admin/publish', authAdmin, (req, res) => {
   const items = db.listSelections(sessionDate);
   if (!items.length) return fail(res, 400, '播放列表为空，无法发布');
   const snapshot = items.map((item) => ({
+    submissionId: item.id,
     rank: item.rank, songName: item.songName, singer: item.singer, platform: item.platform,
     adminPicked: item.adminPicked, target: item.target, blessing: item.blessing,
   }));
@@ -702,7 +857,7 @@ app.post('/api/admin/notices/preview', authAdmin, (req, res) => {
 
 /* ---------------- 管理端：设置 ---------------- */
 
-const BOOL_KEYS = new Set(['forcePaused', 'showTarget', 'showBlessing', 'allowSameSong', 'updateEnabled', 'autoUpdate', 'preferLossless', 'devMode']);
+const BOOL_KEYS = new Set(['forcePaused', 'showTarget', 'showBlessing', 'allowSameSong', 'updateEnabled', 'autoUpdate', 'preferLossless', 'devMode', 'touchEffects']);
 const NUMBER_RULES = {
   dailySongs: [1, 50], minSongs: [1, 30], maxSongs: [1, 50], targetDurationSec: [60, 7200], dailyLimit: [0, 10],
   downloadConcurrency: [1, 8], downloadRetries: [0, 6], logRetentionDays: [1, 365], logMaxRows: [1000, 200000],
@@ -731,6 +886,17 @@ function sanitizeConfigPatch(input, existing) {
       if (!Array.isArray(value)) continue;
       patch.openWindows = value.slice(0, 24).map((w) => ({ start: String(w.start || ''), end: String(w.end || '') }))
         .filter((w) => parseHHMM(w.start) !== null && parseHHMM(w.end) !== null);
+      continue;
+    }
+    if (key === 'weeklySchedule') {
+      if (!Array.isArray(value)) continue;
+      patch.weeklySchedule = value.slice(0, 21).map((slot) => {
+        const start = String(slot?.start || '');
+        const end = String(slot?.end || '');
+        return { days: normalizeDays(slot?.days), start, end };
+      }).filter((slot) => slot.days.length > 0
+        && parseHHMM(slot.start) !== null && parseHHMM(slot.end) !== null
+        && parseHHMM(slot.start) !== parseHHMM(slot.end));
       continue;
     }
     if (BOOL_KEYS.has(key)) { patch[key] = Boolean(value); continue; }
@@ -805,7 +971,7 @@ app.post('/api/admin/page', authAdmin, (req, res) => {
   const hash = hashPage(html);
   db.savePage(version, html, hash);
   db.log('admin', 'page.hotupdate', JSON.stringify({ version, hash }), clientIp(req), req.headers['user-agent'] || '');
-  return reply(req, res, 200, { version, hash });
+  return reply(req, res, 200, { version, hash, sig: pageSignature(version, hash) });
 });
 
 /* ---------------- 管理端：下载 ---------------- */
@@ -929,6 +1095,7 @@ function autoPublishTick() {
     db.publish(sessionDate, {
       showTarget: cfg.showTarget, showBlessing: cfg.showBlessing, seed,
       snapshot: items.map((item) => ({
+        submissionId: item.id,
         rank: item.rank, songName: item.songName, singer: item.singer, platform: item.platform,
         adminPicked: item.adminPicked, target: item.target, blessing: item.blessing,
       })),

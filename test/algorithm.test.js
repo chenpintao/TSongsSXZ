@@ -110,3 +110,44 @@ test('信用分低于60直接剔除', () => {
   });
   assert.equal(result.items.length, 0);
 });
+
+test('同 uid 后续条目按 U=1/(1+0.5h) 降权', () => {
+  const result = selectPlaylist({
+    submissions: [
+      row(1, { uid: 'same', song_name: 'A' }),
+      row(2, { uid: 'same', song_name: 'B' }),
+      row(3, { uid: 'same', song_name: 'C' }),
+    ],
+    config: { dailySongs: 3, allowSameSong: true },
+    now,
+    random: () => 0,
+  });
+  assert.equal(result.items.length, 3);
+  assert.equal(result.items[0].U, 1);
+  assert.ok(Math.abs(result.items[1].U - 2 / 3) < 1e-9);
+  assert.ok(Math.abs(result.items[2].U - 0.5) < 1e-9);
+  assert.ok(result.items[2].weight < result.items[1].weight);
+});
+
+test('随机公平项 R 固定落在 [0.8, 1.2]', () => {
+  const result = selectPlaylist({
+    submissions: [row(1), row(2, { uid: 'u2', song_name: 'B' })],
+    config: { dailySongs: 2 },
+    now,
+    random: () => 0.999,
+  });
+  for (const item of result.items) {
+    assert.ok(item.R >= 0.8 && item.R <= 1.2);
+  }
+});
+
+test('最多抽取 8 轮', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => row(i + 1, { uid: `u${i + 1}`, song_name: `S${i + 1}` }));
+  const result = selectPlaylist({
+    submissions: rows,
+    config: { dailySongs: 20 },
+    now,
+    random: () => 0.3,
+  });
+  assert.equal(result.items.length, 8);
+});

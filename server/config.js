@@ -15,6 +15,11 @@ try {
   VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || VERSION;
 } catch { /* keep default */ }
 
+// 点歌入口的签名密钥：只用于校验“版本号 + 页面哈希”，不是用户身份密钥。
+// 纯数字，便于在 file:// 入口中显示与排查；部署时可用环境变量覆盖，
+// 但必须保证入口文件里的 PAGE_KEY 与服务端一致。
+const PAGE_KEY = String(process.env.TSONGS_PAGE_KEY || '12042026');
+
 const SERVER = {
   port: Number(process.env.PORT || 3000),
   host: process.env.HOST || '0.0.0.0',
@@ -58,6 +63,9 @@ const DEFAULT_CONFIG = {
     { start: '14:40', end: '15:10' },
     { start: '15:20', end: '15:50' },
   ],
+  // 按星期设置开放时段；每项 { days:[1..7], start:'16:00', end:'16:30' }。
+  // days 使用 ISO 星期：1=周一 … 7=周日。非空时优先于 openWindows/deadline。
+  weeklySchedule: [],
   deadline: '23:59',
   // 可选的“下一次点歌开启时间”（ISO 字符串）；为空时按 openWindows 计算。
   nextOpenAt: '',
@@ -91,6 +99,8 @@ const DEFAULT_CONFIG = {
   preferLossless: true,
   musicDlBaseUrl: process.env.GO_MUSIC_DL_BASE_URL || '',
   musicDlToken: process.env.GO_MUSIC_DL_TOKEN || '',
+  // 点歌端触控特效（音符 / 五线谱）；低性能设备仍会由前端自动降级。
+  touchEffects: true,
 };
 
 // 这些配置在 SQLite 中以 AES-256-GCM 密文保存。
@@ -150,7 +160,8 @@ function deadlineMinutes(value, date = new Date()) {
  */
 function inOpenWindow(now = new Date(), config = DEFAULT_CONFIG) {
   const minutes = now.getHours() * 60 + now.getMinutes();
-  const windows = Array.isArray(config.openWindows) ? config.openWindows : [];
+  const slots = weeklySlotsForServiceDate(now, config);
+  const windows = slots || (Array.isArray(config.openWindows) ? config.openWindows : []);
   return windows.some((w) => {
     const a = parseHHMM(w.start);
     const b = parseHHMM(w.end);
@@ -161,6 +172,45 @@ function inOpenWindow(now = new Date(), config = DEFAULT_CONFIG) {
   });
 }
 
+/* ---------------- 按星期排期 ---------------- */
+
+function weekdayOf(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const day = d.getDay();
+  return day === 0 ? 7 : day;
+}
+
+function normalizeDays(value) {
+  const days = Array.isArray(value) ? value : [];
+  const out = [];
+  for (const raw of days) {
+    const n = Number(raw);
+    if (Number.isInteger(n) && n >= 1 && n <= 7 && !out.includes(n)) out.push(n);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+function weeklyEnabled(config = DEFAULT_CONFIG) {
+  return Array.isArray(config.weeklySchedule) && config.weeklySchedule.length > 0;
+}
+
+function serviceDateStart(now = new Date(), config = DEFAULT_CONFIG) {
+  const [y, m, d] = logicalDate(now, config).split('-').map(Number);
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
+}
+
+/**
+ * 返回当前服务日匹配的星期时段；未启用按星期排期时返回 null。
+ */
+function weeklySlotsForServiceDate(now = new Date(), config = DEFAULT_CONFIG) {
+  if (!weeklyEnabled(config)) return null;
+  const day = weekdayOf(serviceDateStart(now, config));
+  return config.weeklySchedule
+    .filter((slot) => normalizeDays(slot.days).includes(day))
+    .filter((slot) => parseHHMM(slot.start) !== null && parseHHMM(slot.end) !== null)
+    .map((slot) => ({ start: slot.start, end: slot.end, days: normalizeDays(slot.days) }));
+}
+
 /**
  * 当前服务日的截止时刻（绝对时间）。
  * 截止时间早于 rollover 时，表示落在“次日凌晨”，例如 05:00 滚动、00:30 截止。
@@ -169,7 +219,24 @@ function sessionDeadline(now = new Date(), config = DEFAULT_CONFIG) {
   const session = logicalDate(now, config);
   const [y, m, d] = session.split('-').map(Number);
   const rollover = parseHHMM(config.sessionRollover) ?? 0;
-  const minutes = deadlineMinutes(config.deadline, now);
+  const slots = weeklySlotsForServiceDate(now, config);
+  let minutes;
+  if (slots) {
+    if (!slots.length) {
+      minutes = 24 * 60;
+    } else {
+      minutes = 0;
+      for (const slot of slots) {
+        const start = parseHHMM(slot.start);
+        const end = parseHHMM(slot.end);
+        // start > end 表示跨夜：00:30 记为 24:30，确保截止日期落到次日。
+        const absoluteEnd = end < start ? end + 24 * 60 : end;
+        if (absoluteEnd > minutes) minutes = absoluteEnd;
+      }
+    }
+  } else {
+    minutes = deadlineMinutes(config.deadline, now);
+  }
   const deadline = new Date(y, m - 1, d, Math.floor(minutes / 60), minutes % 60, 0, 0);
   if (minutes < rollover) deadline.setDate(deadline.getDate() + 1);
   return deadline;
@@ -183,6 +250,23 @@ function beforeDeadline(now = new Date(), config = DEFAULT_CONFIG) {
  * 找到下一个开放时段的开始时间（ISO），用于点歌端倒计时。
  */
 function nextWindowStart(now = new Date(), config = DEFAULT_CONFIG) {
+  const weekly = weeklyEnabled(config);
+  if (weekly) {
+    let best = null;
+    for (let offset = 0; offset <= 8; offset += 1) {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+      const wd = weekdayOf(day);
+      for (const slot of config.weeklySchedule) {
+        if (!normalizeDays(slot.days).includes(wd)) continue;
+        const start = parseHHMM(slot.start);
+        if (start === null) continue;
+        const candidate = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(start / 60), start % 60, 0, 0);
+        if (candidate.getTime() <= now.getTime()) continue;
+        if (!best || candidate.getTime() < best.getTime()) best = candidate;
+      }
+    }
+    return best ? best.toISOString() : '';
+  }
   const windows = Array.isArray(config.openWindows) ? config.openWindows : [];
   let best = null;
   for (const w of windows) {
@@ -202,6 +286,7 @@ module.exports = {
   WEB_DIR,
   DB_PATH,
   VERSION,
+  PAGE_KEY,
   SERVER,
   SECRETS,
   FLAGS,
@@ -217,4 +302,8 @@ module.exports = {
   sessionDeadline,
   beforeDeadline,
   nextWindowStart,
+  weekdayOf,
+  normalizeDays,
+  weeklyEnabled,
+  weeklySlotsForServiceDate,
 };

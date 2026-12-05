@@ -3,8 +3,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { ROOT, WEB_DIR, normalizeForHash } = require('../server/config');
+const { ROOT, WEB_DIR, PAGE_KEY, normalizeForHash } = require('../server/config');
 const { savePage } = require('../server/db');
+
+// 先校验入口，避免密钥不一致时已经把页面和数据库改掉。
+const entry = path.join(ROOT, 'web', 'song.html');
+let loader = fs.readFileSync(entry, 'utf8');
+const keyMatch = loader.match(/const PAGE_KEY = (\d+);/);
+if (!keyMatch) throw new Error('点歌入口缺少数字密钥');
+if (keyMatch[1] !== String(PAGE_KEY)) throw new Error('点歌入口数字密钥与 TSONGS_PAGE_KEY 不一致');
+if (!loader.includes('<!-- LOCAL_CRYPTO_START -->')) throw new Error('入口缺少本地校验组件标记');
 
 const file = path.join(WEB_DIR, 'song.html');
 let html = fs.readFileSync(file, 'utf8');
@@ -18,17 +26,10 @@ fs.writeFileSync(file, html, 'utf8');
 
 savePage('v2', html, hash);
 
-const entry = path.join(ROOT, 'web', 'song.html');
-const fullHash = crypto.createHash('sha256').update(html).digest('hex');
-let loader = fs.readFileSync(entry, 'utf8');
 const localCrypto = fs.readFileSync(path.join(WEB_DIR, 'client-crypto.js'), 'utf8');
-if (!loader.includes('<!-- LOCAL_CRYPTO_START -->')) throw new Error('入口缺少本地校验组件标记');
 loader = loader.replace(/<!-- LOCAL_CRYPTO_START -->[\s\S]*?<!-- LOCAL_CRYPTO_END -->/, () =>
   '<!-- LOCAL_CRYPTO_START -->\n<script>\n' + localCrypto.replace(/<\/script/gi, '<\\/script') + '\n</script>\n<!-- LOCAL_CRYPTO_END -->');
-if (!/const trustedHash = '(?:BUILD_HASH|[a-f0-9]{64})';/.test(loader)) throw new Error('点歌入口缺少可信哈希');
-loader = loader.replace(/const trustedHash = '(?:BUILD_HASH|[a-f0-9]{64})';/, `const trustedHash = '${fullHash}';`);
 fs.writeFileSync(entry, loader, 'utf8');
 
-console.log(`song.html trusted hash: ${hash}`);
-console.log(`web/song.html full hash: ${fullHash}`);
-console.log('已将 v2 写入 TRUSTED_HASHES、数据库活动页面和 file:// 入口。');
+console.log(`song.html hash: ${hash}`);
+console.log('已更新数据库活动页面；file:// 入口使用数字密钥 + 版本号动态验签。');
