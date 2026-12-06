@@ -96,10 +96,11 @@ const DEFAULT_CONFIG = {
   downloadRetries: 3,
   downloadFilenameTemplate: '{name} - {artist}',
   audioQuality: 'auto',
+  managedMusicEnabled: false,
   preferLossless: true,
   musicDlBaseUrl: process.env.GO_MUSIC_DL_BASE_URL || '',
   musicDlToken: process.env.GO_MUSIC_DL_TOKEN || '',
-  // 点歌端触控特效（音符 / 五线谱）；低性能设备仍会由前端自动降级。
+  // 点歌端触控特效；滚动区域保留原生滚动。
   touchEffects: true,
 };
 

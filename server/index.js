@@ -22,6 +22,8 @@ const music = require('./music');
 const downloader = require('./downloader');
 const updater = require('./updater');
 const notice = require('./notice');
+const managedMusic = require('./managed-music');
+const { qrImage } = require('./music-qr');
 
 const app = express();
 app.disable('x-powered-by');
@@ -98,7 +100,7 @@ function phaseOf(cfg, now = new Date()) {
   const date = logicalDate(now, cfg);
   if (db.getPublication(date)) return 'published';
   if (cfg.forcePaused) return 'paused';
-  if (inOpenWindow(now, cfg)) return 'open';
+  if (inOpenWindow(now, cfg) && beforeDeadline(now, cfg)) return 'open';
   if (beforeDeadline(now, cfg)) return 'closed';
   return 'cutoff';
 }
@@ -121,6 +123,15 @@ function userCooldown(uidHash, sessionDate) {
   return hit ? { from: publication.sessionDate, publishedAt: publication.publishedAt } : null;
 }
 
+function effectiveNextOpen(now, cfg) {
+  const manual = String(cfg.nextOpenAt || '').trim();
+  const ts = Date.parse(manual);
+  // 管理员手动指定的“下一次开放”只在未来有效；过期后自动回退到排期计算，
+  // 避免前端一直显示已经过去的倒计时。
+  if (manual && !Number.isNaN(ts) && ts > now.getTime()) return new Date(ts).toISOString();
+  return nextWindowStart(now, cfg);
+}
+
 function publicStatus(req) {
   const cfg = db.getConfig();
   const now = new Date();
@@ -138,10 +149,10 @@ function publicStatus(req) {
     serverTime: Date.now(),
     sessionDate,
     phase: phaseOf(cfg, now),
-    openNow: !cfg.forcePaused && inOpenWindow(now, cfg),
+    openNow: !cfg.forcePaused && beforeDeadline(now, cfg) && inOpenWindow(now, cfg),
     paused: Boolean(cfg.forcePaused),
     deadline: sessionDeadline(now, cfg).toISOString(),
-    nextOpenAt: cfg.nextOpenAt || nextWindowStart(now, cfg),
+    nextOpenAt: effectiveNextOpen(now, cfg),
     musicPlatform: cfg.musicPlatform,
     showTarget: Boolean(cfg.showTarget),
     showBlessing: Boolean(cfg.showBlessing),
@@ -346,9 +357,9 @@ app.get('/api/results', (req, res) => {
 
 // 公示用于复算的候选快照；不包含投稿人身份或祝福语。
 function saveAllocation(date, result) {
-  const { candidates, listHash, encoded, finalSeed, version, seed, waiting, k, expectedWaitDays, skipped } = result;
+  const { candidates, listHash, encoded, finalSeed, version, seed, seedSource, waiting, k, expectedWaitDays, skipped } = result;
   const items = result.items.map(({ songId, grade, layer, d, cToday, randomHex, rank }) => ({ songId, grade, layer, d, cToday, randomHex, rank }));
-  db.setMeta('allocation:' + date, JSON.stringify({ candidates, listHash, encoded, finalSeed, version, seed, waiting, k, expectedWaitDays, skipped, items }));
+  db.setMeta('allocation:' + date, JSON.stringify({ candidates, listHash, encoded, finalSeed, version, seed, seedSource, waiting, k, expectedWaitDays, skipped, items }));
 }
 
 app.get('/api/allocation', (req, res) => {
@@ -356,8 +367,8 @@ app.get('/api/allocation', (req, res) => {
   const raw = db.getMeta('allocation:' + date);
   if (!raw) return res.json({ ok: true, date, available: false });
   const result = JSON.parse(raw);
-  const { candidates, listHash, encoded, finalSeed, version, seed, waiting, k, expectedWaitDays, skipped } = result;
-  return res.json({ ok: true, available: true, date, description: '最近一次主抽选结果，最终发布歌单请查看 /api/results', candidates, listHash, encoded, finalSeed, version, seed, seedSource: 'Node.js crypto.randomBytes（操作系统安全随机源）', waiting, k, expectedWaitDays, skipped, items: result.items });
+  const { candidates, listHash, encoded, finalSeed, version, seed, seedSource, waiting, k, expectedWaitDays, skipped } = result;
+  return res.json({ ok: true, available: true, date, description: '最近一次主抽选结果，最终发布歌单请查看 /api/results', candidates, listHash, encoded, finalSeed, version, seed, seedSource: seedSource || 'Node.js crypto.randomBytes（操作系统安全随机源）', waiting, k, expectedWaitDays, skipped, items: result.items });
 });
 
 app.post('/api/results/:submissionId/like', authUser, async (req, res) => {
@@ -560,7 +571,7 @@ app.get('/api/admin/overview', authAdmin, (req, res) => {
     sessionDate,
     phase: phaseOf(cfg, now),
     deadline: sessionDeadline(now, cfg).toISOString(),
-    nextOpenAt: cfg.nextOpenAt || nextWindowStart(now, cfg),
+    nextOpenAt: effectiveNextOpen(now, cfg),
     requestCount: submissions.total,
     playlistCount: playlist.length,
     blacklistCount: db.listBlacklist().length,
@@ -752,10 +763,13 @@ app.post('/api/admin/select', authAdmin, (req, res) => {
   const cfg = db.getConfig();
   const now = new Date();
   const sessionDate = String(req.body?.date || logicalDate(now, cfg));
-  const seed = crypto.randomBytes(32).toString('hex');
+  const requestedSeed = String(req.body?.seed || '').trim().slice(0, 128);
+  const seed = requestedSeed || crypto.randomBytes(32).toString('hex');
+  const seedSource = requestedSeed ? '管理员指定 seed（可复算）' : 'Node.js crypto.randomBytes（操作系统安全随机源）';
   const result = dateLock.run(sessionDate, () => {
     const history = db.listAllocationHistory(sessionDate);
-    const picked = allocate({ ...history, date: sessionDate, seed, isBlacklisted: db.isBlacklisted });
+    const picked = allocate({ ...history, date: sessionDate, seed, isBlacklisted: db.isBlacklisted, limit: cfg.dailySongs });
+    picked.seedSource = seedSource;
     db.clearSelections(sessionDate);
     for (const item of picked.items) {
       db.addSelection({ sessionDate, submissionId: item.id, rank: item.rank, adminPicked: item.adminPicked, weight: item.weight, source: 'auto', seed });
@@ -947,6 +961,7 @@ function sanitizeConfigPatch(input, existing) {
     if (STRING_KEYS.has(key)) {
       const text = String(value ?? '').slice(0, 300);
       if (key === 'musicPlatform' && !MUSIC_PLATFORMS.includes(text)) continue;
+      if (key === 'audioQuality' && !['auto', 'preview', 'low', 'standard', 'higher', 'high', 'lossless', 'hires', 'master'].includes(text)) continue;
       if ((key === 'sessionRollover' || key === 'deadline') && parseHHMM(text) === null) continue;
       if (key === 'updateRepo' && text && !/^[\w.-]+\/[\w.-]+$/.test(text)) continue;
       if (key === 'musicDlToken' && text.includes('•')) continue;
@@ -957,7 +972,111 @@ function sanitizeConfigPatch(input, existing) {
 }
 
 app.get('/api/admin/config', authAdmin, (req, res) => {
-  return reply(req, res, 200, { config: adminConfigView(db.getConfig()), platforms: MUSIC_PLATFORMS });
+  const musicBackend = managedMusic.connection() ? 'managed' : (db.getConfig().managedMusicEnabled ? 'managed-offline' : (process.env.GO_MUSIC_API_BASE_URL ? 'go-music-api' : (process.env.MUSIC_API_BASE_URL ? 'music-api' : 'direct')));
+  return reply(req, res, 200, { config: adminConfigView(db.getConfig()), platforms: MUSIC_PLATFORMS, musicBackend });
+});
+
+app.get('/api/admin/music/service', authAdmin, async (req, res) => {
+  try {
+    const status = managedMusic.status();
+    const cookies = status.running ? await managedMusic.request('/api/v1/system/cookies') : {};
+    return reply(req, res, 200, { status, cookies: Object.fromEntries(Object.entries(cookies).map(([key, value]) => [key, Boolean(value)])) });
+  } catch { return reply(req, res, 502, { error: '读取音乐服务状态失败' }); }
+});
+
+app.post('/api/admin/music/service/start', authAdmin, async (req, res) => {
+  try { const status = await managedMusic.start(); db.setConfig({ managedMusicEnabled: true }); return reply(req, res, 200, { status }); }
+  catch (err) { return reply(req, res, 503, { error: err.message }); }
+});
+
+app.post('/api/admin/music/service/stop', authAdmin, (req, res) => {
+  db.setConfig({ managedMusicEnabled: false });
+  managedMusic.stop();
+  return reply(req, res, 200, { status: managedMusic.status() });
+});
+
+app.post('/api/admin/music/service/cookie', authAdmin, async (req, res) => {
+  const platform = String(req.body?.platform || '');
+  const cookie = req.body?.cookie;
+  if (!['netease', 'qq', 'kuwo', 'kugou', 'joox'].includes(platform) || typeof cookie !== 'string' || cookie.length > 16000) return fail(res, 400, '平台或 Cookie 无效');
+  try {
+    await managedMusic.request('/api/v1/system/cookies', { method: 'POST', body: { [platform]: cookie } });
+    db.log('admin', 'music.cookie.update', JSON.stringify({ platform }), clientIp(req), req.headers['user-agent'] || '');
+    return reply(req, res, 200, {});
+  } catch { return reply(req, res, 502, { error: '保存 Cookie 失败，请检查音乐服务' }); }
+});
+
+app.get('/api/admin/music/service/qualities', authAdmin, async (req, res) => {
+  const platform = String(req.query.platform || '');
+  if (!['netease', 'qq', 'kuwo', 'kugou', 'joox'].includes(platform)) return fail(res, 400, '平台无效');
+  try {
+    const data = await managedMusic.request(`/api/v1/music/qualities?source=${encodeURIComponent(platform)}`);
+    return reply(req, res, 200, { data: data.data });
+  } catch { return reply(req, res, 502, { error: '获取音质列表失败，请检查音乐服务' }); }
+});
+
+const musicQrSessions = new Map();
+const qrSources = new Set(['netease', 'qq', 'qq_wx', 'kugou']);
+app.post('/api/admin/music/service/qr', authAdmin, async (req, res) => {
+  const source = String(req.body?.source || '');
+  if (!qrSources.has(source)) return fail(res, 400, '不支持的扫码平台');
+  try {
+    const result = await managedMusic.request(`/api/v1/system/qr_login/${source}`, { method: 'POST' });
+    const data = result.data;
+    if (result.code !== 200 || !data?.key) throw new Error('创建扫码会话失败');
+    for (const [id, session] of musicQrSessions) if (session.expires < Date.now()) musicQrSessions.delete(id);
+    if (musicQrSessions.size >= 20) musicQrSessions.delete(musicQrSessions.keys().next().value);
+    const id = crypto.randomBytes(24).toString('hex');
+    const image = String(data.image_url || '');
+    const url = String(data.url || '');
+    const rendered = await qrImage(image, url);
+    const expires = Math.min(Date.now() + 300000, Number(data.expires_at) > 0 ? Number(data.expires_at) * 1000 : Infinity);
+    musicQrSessions.set(id, { source, key: String(data.key), expires });
+    return reply(req, res, 200, { id, image: rendered, url: /^https:\/\//.test(url) ? url : '' });
+  } catch { return reply(req, res, 502, { error: '创建扫码登录失败，请检查服务和平台网络' }); }
+});
+app.post('/api/admin/music/service/qr/check', authAdmin, async (req, res) => {
+  const id = String(req.body?.id || '');
+  const session = musicQrSessions.get(id);
+  if (!session || session.expires < Date.now()) { musicQrSessions.delete(id); return fail(res, 400, '扫码会话已过期'); }
+  try {
+    const result = await managedMusic.request(`/api/v1/system/qr_login/${session.source}?key=${encodeURIComponent(session.key)}`);
+    const status = String(result.data?.status || 'failed');
+    if (status === 'success' && result.data?.extra?.cookie_saved !== 'true') {
+      musicQrSessions.delete(id);
+      return reply(req, res, 502, { error: '平台已登录，但未能确认 Cookie 已保存，请手动配置或重试' });
+    }
+    if (['success', 'expired', 'failed'].includes(status)) musicQrSessions.delete(id);
+    return reply(req, res, 200, { status });
+  } catch { return reply(req, res, 502, { error: '查询扫码状态失败' }); }
+});
+
+app.get('/api/admin/music/service/update', authAdmin, async (req, res) => {
+  try {
+    const response = await fetch('https://api.github.com/repos/guohuiyuan/go-music-api/commits/HEAD', {
+      headers: { 'User-Agent': `TSongsSXZ/${VERSION}`, Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000), redirect: 'error',
+    });
+    if (!response.ok) throw new Error(`GitHub HTTP ${response.status}`);
+    const data = await response.json();
+    if (!/^[a-f0-9]{40}$/.test(data.sha || '')) throw new Error('无效的上游版本信息');
+    let build = null;
+    try { build = JSON.parse(fs.readFileSync(path.join(ROOT, 'bin', 'tsongs-managed-music.json'), 'utf8').replace(/^\uFEFF/, '')); } catch { /* no build metadata */ }
+    return reply(req, res, 200, { latest: data.sha, current: build?.commit || null, modified: build?.modified ?? null, checkedAt: Date.now() });
+  } catch (err) { return reply(req, res, 502, { error: `上游检查失败：${err.message}` }); }
+});
+
+app.post('/api/admin/music/search', authAdmin, async (req, res) => {
+  const platform = String(req.body?.platform || '');
+  if (!MUSIC_PLATFORMS.includes(platform) || platform === 'all') return fail(res, 400, '请选择有效的单一音乐源');
+  const result = await music.search(req.body?.q, { platforms: [platform] });
+  if (!result.ok) return reply(req, res, result.status || 400, { error: result.error });
+  return reply(req, res, 200, { items: result.items, cached: Boolean(result.cached) });
+});
+
+app.post('/api/admin/music/precheck', authAdmin, async (req, res) => {
+  const song = req.body?.song;
+  if (!song || !MUSIC_PLATFORMS.includes(song.platform) || song.platform === 'all' || !song.id) return fail(res, 400, '歌曲信息或音乐源无效');
+  return reply(req, res, 200, await music.precheck({ id: String(song.id), platform: song.platform }));
 });
 
 app.put('/api/admin/config', authAdmin, (req, res) => {
@@ -1121,7 +1240,8 @@ function autoPublishTick() {
     let seed = items[0]?.seed || '';
     if (!items.length) {
       seed = crypto.randomBytes(32).toString('hex');
-      const picked = allocate({ ...db.listAllocationHistory(sessionDate), date: sessionDate, seed, isBlacklisted: db.isBlacklisted });
+      const picked = allocate({ ...db.listAllocationHistory(sessionDate), date: sessionDate, seed, isBlacklisted: db.isBlacklisted, limit: cfg.dailySongs });
+      picked.seedSource = 'Node.js crypto.randomBytes（操作系统安全随机源）';
       saveAllocation(sessionDate, picked);
       for (const item of picked.items) {
         db.addSelection({ sessionDate, submissionId: item.id, rank: item.rank, adminPicked: item.adminPicked, weight: item.weight, source: 'auto', seed });
@@ -1151,6 +1271,7 @@ function cleanupTick() {
 /* ---------------- 启动 ---------------- */
 
 auth.initAdminAuth();
+if (db.getConfig().managedMusicEnabled) managedMusic.start().catch((err) => console.error('托管音乐服务启动失败:', err.message));
 downloader.start();
 updater.startScheduler();
 setInterval(autoPublishTick, 30_000).unref?.();
@@ -1167,6 +1288,7 @@ server.headersTimeout = 66_000;
 server.requestTimeout = 120_000;
 
 function shutdown(signal) {
+  managedMusic.stop();
   db.log('system', 'server.stop', signal, 'server', '');
   db.flushLogs();
   server.close(() => process.exit(0));

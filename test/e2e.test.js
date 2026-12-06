@@ -15,7 +15,7 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
   const child = spawn(process.execPath, ['server/index.js'], {
     cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, PORT: '0', HOST: '127.0.0.1', DEV_MODE: '1',
-      TSONGS_DB: path.join(dir, 'test.db'), TSONGS_DOWNLOAD_DIR: path.join(dir, 'audio'),
+      TSONGS_DB: path.join(dir, 'test.db'), TSONGS_DOWNLOAD_DIR: path.join(dir, 'audio'), TSONGS_MUSIC_DATA_DIR: path.join(dir, 'music'),
       TSONGS_MASTER_KEY: crypto.randomBytes(32).toString('hex'), ADMIN_PASSWORD: 'e2e-password',
       SESSION_SECRET: crypto.randomBytes(32).toString('hex'), IDENTITY_SECRET: crypto.randomBytes(32).toString('hex') },
   });
@@ -54,10 +54,36 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
     const proof = crypto.createHmac('sha256', verifier).update(challenge.challenge).digest('base64url');
     const login = await api('/api/admin/login', { method: 'POST', body: { challengeId: challenge.challengeId, proof } });
     const admin = { token: login.token, uid: 'admin' };
+    if (require('node:fs').existsSync(path.join(__dirname, '..', 'bin', `tsongs-managed-music${process.platform === 'win32' ? '.exe' : ''}`))) {
+      const start = await api('/api/admin/music/service/start', { ...admin, method: 'POST', body: {} });
+      assert.equal(start.status.running, true);
+      assert.equal((await api('/api/admin/config', admin)).musicBackend, 'managed');
+      await api('/api/admin/music/service/cookie', { ...admin, method: 'POST', body: { platform: 'netease', cookie: 'test-cookie=isolated' } });
+      const musicStatus = await api('/api/admin/music/service', admin);
+      assert.equal(musicStatus.cookies.netease, true);
+      assert.ok(!JSON.stringify(musicStatus).includes('test-cookie'));
+      const quality = await api('/api/admin/music/service/qualities?platform=netease', admin);
+      assert.ok(Array.isArray(quality.data.qualities));
+      await api('/api/admin/music/service/cookie', { ...admin, method: 'POST', body: { platform: 'netease', cookie: '' } });
+      assert.equal((await api('/api/admin/music/service/stop', { ...admin, method: 'POST', body: {} })).status.running, false);
+    }
+    await api('/api/admin/config', { ...admin, method: 'PUT', body: { config: { sources: { qq: { token: 'preserved-secret' } }, audioQuality: 'high', preferLossless: true } } });
+    await api('/api/admin/config', { ...admin, method: 'PUT', body: { config: { musicDlBaseUrl: '', musicDlToken: '' } } });
+    const preserved = await api('/api/admin/config', admin);
+    assert.equal(preserved.config.sources.qq.hasToken, true);
+    assert.equal(preserved.config.audioQuality, 'high');
+    assert.equal(preserved.config.preferLossless, true);
+    const adminMusic = await api('/api/admin/music/search', { ...admin, method: 'POST', body: { platform: 'mock', q: '晴天' } });
+    assert.equal(adminMusic.items[0].platform, 'mock');
+    const probe = await api('/api/admin/music/precheck', { ...admin, method: 'POST', body: { song: adminMusic.items[0] } });
+    assert.equal(probe.ok, true);
     await api('/api/admin/config', { ...admin, method: 'PUT', body: { config: {
       musicPlatform: 'mock', openWindows: [{ start: '00:00', end: '23:59' }],
       sessionRollover: '00:00', deadline: '23:59', dailySongs: 1,
+      nextOpenAt: '2000-01-01T00:00:00.000Z',
     } } });
+    const staleStatus = await api('/api/status');
+    assert.ok(Date.parse(staleStatus.nextOpenAt) > Date.now(), 'past manual nextOpenAt must fall back to schedule');
     const identity = await api('/api/dev/identity?uid=E2E001');
     const session = await api('/api/session', { method: 'POST', body: identity });
     const user = { token: session.token, uid: 'E2E001' };
@@ -67,12 +93,16 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
     const requests = await api('/api/admin/requests', admin);
     assert.equal(requests.items.length, 1);
     assert.equal(requests.items[0].downloadOk, null);
-    const selected = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: 'e2e-seed' } });
+    const customSeed = '0123456789abcdef'.repeat(4);
+    const selected = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: customSeed } });
     assert.equal(selected.items.length, 1);
-    assert.match(selected.seed, /^[a-f0-9]{64}$/);
+    assert.equal(selected.seed, customSeed);
     const allocation = await api('/api/allocation');
     assert.equal(allocation.seed, selected.seed);
-    assert.match(allocation.seedSource, /crypto\.randomBytes/);
+    assert.match(allocation.seedSource, /管理员指定/);
+    const reselected = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: customSeed } });
+    assert.equal(reselected.finalSeed, selected.finalSeed);
+    assert.deepEqual(reselected.items.map((item) => item.id), selected.items.map((item) => item.id));
     await api('/api/admin/publish', { ...admin, method: 'POST', body: {} });
     const published = await api('/api/results');
     assert.equal(published.published, true);
@@ -88,11 +118,11 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
     await api('/api/admin/notices/' + notice.item.id, { ...admin, method: 'DELETE' });
     const blocked = await api('/api/admin/blacklist', { ...admin, method: 'POST', body: { singer: '周杰伦', name: '晴天' } });
     assert.equal((await api('/api/results')).items.length, 0);
-    const excluded = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: 'e2e-seed' } });
+    const excluded = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: customSeed } });
     assert.equal(excluded.items.length, 0);
     assert.equal((await api('/api/results')).items.length, 0);
     await api('/api/admin/blacklist/' + blocked.id, { ...admin, method: 'DELETE' });
-    await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: 'e2e-seed' } });
+    await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: customSeed } });
     await api('/api/admin/downloads/enqueue', { ...admin, method: 'POST', body: {} });
     const queue = await api('/api/admin/downloads', admin);
     assert.equal(queue.items.length, 1);

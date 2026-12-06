@@ -14,21 +14,21 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $root 'server') -File -Filter '*.js' | Copy-Item -Destination (Join-Path $app 'server')
     $submodule = Join-Path $app 'server/go-music-api'
     New-Item -ItemType Directory -Path $submodule | Out-Null
-    $sourceTar = Join-Path $stage 'go-music-api.tar'
-    & git -C (Join-Path $root 'server/go-music-api') archive -o $sourceTar HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Submodule source archive failed' }
-    & tar -xf $sourceTar -C $submodule
-    if ($LASTEXITCODE -ne 0) { throw 'Submodule source export failed' }
+    $sourceRoot = Join-Path $root 'server/go-music-api'
+    if (-not (Test-Path (Join-Path $sourceRoot 'vendor/modules.txt'))) { throw 'Go vendor dependencies missing; run go mod vendor first' }
+    Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -notin @('.git', 'cookies.json', 'downloads') } | Copy-Item -Destination $submodule -Recurse
     Push-Location (Join-Path $root 'server/go-music-api')
     try {
         $oldWork, $oldOs, $oldArch = $env:GOWORK, $env:GOOS, $env:GOARCH
         $env:GOWORK = 'off'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
-        & $go build -o (Join-Path $app 'bin/go-music-api.exe') .
+        & $go build -buildvcs=false -mod=vendor -o (Join-Path $app 'bin/tsongs-managed-music.exe') .
         if ($LASTEXITCODE -ne 0) { throw 'Go build failed' }
     } finally {
         $env:GOWORK, $env:GOOS, $env:GOARCH = $oldWork, $oldOs, $oldArch
         Pop-Location
     }
+    $base = Get-Content -Raw -Encoding UTF8 (Join-Path $sourceRoot 'TSR-BASE.json') | ConvertFrom-Json
+    @{ commit = $base.commit; modified = $base.modified; builtAt = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $app 'bin/tsongs-managed-music.json')
     Push-Location $app
     try {
         & npm.cmd ci --omit=dev --no-audit --no-fund

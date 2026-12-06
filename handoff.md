@@ -5,11 +5,15 @@
 在 1204 点歌端视觉重写的基础上，实现 `C:\Users\admin\Desktop\12041.txt` 的功能需求，并按
 `C:\Users\admin\Desktop\sort1204.txt` 重写抽歌算法。
 
+> 2026-12-06 审计：生产抽歌实际调用 `server/allocation.js`（`sort-2026-12-v2`）；
+> `server/algorithm.js` 的 sort1204 目前只被历史单元测试覆盖，不再被 API 调用。
+
 ## 关键文件
 
 | 文件 | 作用 |
 | --- | --- |
-| `server/algorithm.js` | `W = K × C × U × R` 加权随机抽歌 |
+| `server/allocation.js` | 当前生产抽歌：等待轮转 / 年级覆盖 / 热门直通 / 补满池 |
+| `server/algorithm.js` | 历史 sort1204 加权抽歌实现，仅保留单元测试 |
 | `server/config.js` | 按星期排期、开放/截止时间、`touchEffects` 配置 |
 | `server/index.js` | 状态、点歌、歌单、爱听、管理员歌单/排期接口 |
 | `server/db.js` | 点赞、上一轮发布、用户投稿查询 |
@@ -50,7 +54,7 @@ R = 0.8 + 0.4 × rand         每条候选初始化时固定
 - 非空时优先于旧的 `openWindows`；开始时间晚于结束时间表示跨夜。
 - 截止时间取当天匹配时段的最晚结束时间；跨夜时落到次日凌晨。
 - 管理端设置页按星期勾选 + 起止时间编辑，可添加/删除时段。
-- 规则页只新增一个「开启触控特效」总开关。
+- 规则页保留「开启触控特效」总开关，默认开启；滚动区域保留原生滚动。
 
 ## 点歌端特效
 
@@ -60,7 +64,7 @@ R = 0.8 + 0.4 × rand         每条候选初始化时固定
 - 使用 `requestAnimationFrame` + 对象池，静止时停止循环。
 - `deviceMemory <= 2`、`hardwareConcurrency <= 2`、`prefers-reduced-motion`
   或连续低帧率（<42fps）时自动切换 `perf-lite`，关闭特效与装饰动画。
-- 管理端关闭 `touchEffects` 时点歌端不初始化画布。
+- 默认配置 `touchEffects: true`；触摸从滚动区域或交互控件开始时不绘制，其他区域支持任意方向绘制。管理端可关闭特效。
 
 ## 接口变更
 
@@ -79,7 +83,7 @@ R = 0.8 + 0.4 × rand         每条候选初始化时固定
 > 2026-12-05：已在 Node 24.18.1 执行构建与测试。
 
 ```powershell
-npm.cmd test        # 29 passed
+npm.cmd test        # 41 passed
 npm.cmd run build:page
 ```
 

@@ -28,12 +28,22 @@ a{color:var(--blue)}
 
 /* shell */
 #app{display:flex;height:100vh;height:100dvh}
-.sidebar{width:204px;flex:0 0 204px;background:var(--panel2);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.sidebar{position:relative;width:204px;flex:0 0 204px;background:var(--panel2);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .brand{height:56px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);overflow:hidden;white-space:nowrap}
 .brand .logo{width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;background:var(--blue);color:#fff;font:700 13px/1 var(--mono)}
 .brand b{display:block;font:700 14px/1.2 var(--mono);letter-spacing:.12em}
 .brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.14em;margin-top:2px}
 .collapse-btn{display:none}
+@media(min-width:901px){
+  .collapse-btn{display:grid;place-items:center;position:absolute;top:64px;right:-11px;z-index:3;width:22px;height:22px;padding:0;border:1px solid var(--line2);background:var(--panel);color:var(--muted);font:12px/1 var(--sans);cursor:pointer}
+  #app.collapsed .sidebar{width:64px;flex-basis:64px}
+  #app.collapsed .brand{padding:0;justify-content:center}
+  #app.collapsed .brand-text,#app.collapsed .side-foot{display:none}
+  #app.collapsed .menu{padding:8px 6px}
+  #app.collapsed .menu-item{justify-content:center;padding:0}
+  #app.collapsed .menu-item span{display:none}
+  #app.collapsed .collapse-btn{transform:rotate(180deg)}
+}
 .menu{flex:1;padding:8px;overflow-y:auto}
 .menu-item{width:100%;display:flex;align-items:center;gap:10px;height:40px;padding:0 10px;margin:2px 0;border:1px solid transparent;background:transparent;color:var(--text);text-align:left;white-space:nowrap}
 .menu-item svg{width:18px;height:18px;flex:0 0 18px;color:var(--muted)}
@@ -160,9 +170,20 @@ table.data tbody tr:hover{background:#f7f8fa}
 .subtab.active{color:var(--blue);border-color:#a9c2df;background:var(--blue-soft);font-weight:600}
 .settings-section{display:none}
 .settings-section.active{display:block}
+.settings-section .panel-body{padding:18px}
+.settings-section .panel-head{padding:12px 16px}
+.settings-section .field{margin-bottom:14px}
+.settings-section .field>label{font-size:12px;font-weight:600}
+.settings-intro{margin:0 0 16px;color:var(--muted);font-size:12px;line-height:1.7}
+.settings-switches{display:flex;flex-wrap:wrap;gap:8px 22px}
+.settings-switches .check{min-height:36px}
+.music-test-form{display:grid;grid-template-columns:minmax(140px,1fr) minmax(200px,2fr) auto;align-items:end;gap:12px}
+.music-test-form .btn{margin-bottom:14px}
+.music-test-status{padding:10px 12px;margin:2px 0 10px;background:var(--panel2);color:var(--muted);font-size:12px}
+.music-result{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(100px,auto);align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line)}
+.music-result-title{min-width:0;overflow-wrap:anywhere}
+.music-result-meta{display:block;color:var(--muted);margin-top:2px}
 .form-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-.secret-row{display:grid;grid-template-columns:100px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;margin-bottom:8px}
-.secret-row .pname{font:600 12px/1 var(--mono);color:var(--blue)}
 .log-pre{white-space:pre-wrap;word-break:break-all;font-family:var(--mono);font-size:10.5px;color:var(--muted);max-width:520px}
 .week-row{display:grid;grid-template-columns:minmax(0,1.4fr) 110px 110px 32px;gap:8px;align-items:center;margin-bottom:6px}
 .week-days{display:flex;gap:3px;flex-wrap:wrap}
@@ -195,17 +216,27 @@ table.data tbody tr:hover{background:#f7f8fa}
 @media(max-width:900px){
   .sidebar{position:fixed;inset:0 auto 0 0;transform:translateX(-102%);z-index:40}
   #app.mobile-open .sidebar{transform:none}
-  .menu-toggle{display:grid;place-items:center}
+  .menu-toggle{display:grid;place-items:center;width:40px;height:38px}
   .content{padding:12px}
   .grid-3,.grid-2{grid-template-columns:1fr}
-  .secret-row{grid-template-columns:1fr}
+  .music-test-form{grid-template-columns:1fr}
+  .music-test-form .field{margin-bottom:0}
+  .music-test-form .btn{margin:0 0 12px;width:100%}
+  .music-result{grid-template-columns:minmax(0,1fr) auto}
+  .music-result [data-music-result]{grid-column:1/-1}
   .table-wrap{max-height:none}
+  .menu-item{height:44px}
+  .btn{height:38px;padding:0 12px}
+  .btn.sm{height:34px;padding:0 10px}
+  .icon-btn{width:38px;height:36px}
+  .input,.select{min-height:38px}
   .mobile-veil{position:fixed;inset:0;z-index:35;background:rgba(31,35,40,.4);display:none}
   #app.mobile-open .mobile-veil{display:block}
 }
 @media(max-width:560px){
   .grid-4{grid-template-columns:1fr 1fr}
-  .topbar{padding:0 10px;gap:6px}
+  .topbar{height:auto;flex:0 0 auto;min-height:56px;flex-wrap:wrap;padding:8px 10px;gap:6px}
+  .page-title{min-width:0}
   .top-chip.date-chip{display:none}
   .content{padding:8px}
   .panel-body{padding:8px}
@@ -269,6 +300,14 @@ table.data tbody tr:hover{background:#f7f8fa}
           <div class="stat green"><label>黑名单</label><b id="statBlacklist">0</b></div>
           <div class="stat amber"><label>下载队列</label><b id="statDownloads">0</b></div>
         </div>
+        <div class="panel" style="margin-bottom:16px">
+          <div class="panel-head"><h2>待处理事项</h2><span class="sub">本服务日 · 下载队列为全部任务</span></div>
+          <div class="panel-body" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+            <button class="btn" id="overviewPublication" type="button">歌单状态：加载中</button>
+            <button class="btn" id="overviewDownloads" type="button">下载任务：加载中</button>
+            <span class="muted tiny" id="overviewNextOpen"></span>
+          </div>
+        </div>
         <div class="panel">
           <div class="panel-head">
             <h2>点歌列表</h2><span class="sub" id="reqDateLabel">--</span>
@@ -316,7 +355,7 @@ table.data tbody tr:hover{background:#f7f8fa}
               <span class="muted tiny">手动加入的歌曲带“管理员添加”标记；拉黑补抽不带标记。</span>
             </div>
             <div class="table-wrap"><table class="data">
-              <thead><tr><th>#</th><th>歌曲</th><th>歌手</th><th>来源</th><th>权重</th><th>标记</th><th>操作</th></tr></thead>
+              <thead><tr><th>#</th><th>歌曲</th><th>歌手</th><th>来源</th><th>加入时间</th><th>标记</th><th>操作</th></tr></thead>
               <tbody id="plBody"></tbody>
             </table></div>
             <div class="empty hidden" id="plEmpty">还没有播放列表，先按种子抽歌，或从点歌列表手动加入。</div>
@@ -326,13 +365,16 @@ table.data tbody tr:hover{background:#f7f8fa}
           <div class="panel-head"><h2>下载队列</h2><span class="sub">RESUMABLE · AUTO SOURCE SWITCH</span>
             <div class="top-spacer"></div>
             <button class="btn sm" id="dlEnqueue">下载本日全部</button>
+            <button class="btn sm" id="dlRetryFailed" disabled>重试本页失败任务</button>
             <button class="btn sm ghost" id="dlReload">刷新</button>
           </div>
           <div class="panel-body">
+            <div class="toolbar"><label for="dlFilter">任务状态</label><select class="select" id="dlFilter" style="width:150px"><option value="">全部</option><option value="active">进行中</option><option value="failed">失败</option><option value="success">已完成</option><option value="canceled">已取消</option></select><span class="muted tiny" id="dlSummary" role="status"></span></div>
             <div class="table-wrap" style="max-height:360px"><table class="data" style="min-width:820px">
               <thead><tr><th>任务</th><th>歌曲</th><th>来源</th><th>状态</th><th>进度</th><th>错误</th><th>操作</th></tr></thead>
               <tbody id="dlBody"></tbody>
             </table></div>
+            <div class="pager"><button class="btn sm" id="dlPrev">上一页</button><span id="dlPage"></span><button class="btn sm" id="dlNext">下一页</button></div>
           </div>
         </div>
       </section>
@@ -417,39 +459,59 @@ table.data tbody tr:hover{background:#f7f8fa}
         </div>
 
         <div class="settings-section" id="set-rules">
-          <div class="panel"><div class="panel-head"><h2>播放规则</h2><span class="sub">WEIGHTED SEED SELECTION</span></div><div class="panel-body">
-            <div class="grid-3">
-              <div class="field"><label>音乐平台</label><select class="select" id="cfgPlatform"></select></div>
-              <div class="field"><label>允许同一首歌重复</label><label class="check"><input type="checkbox" id="cfgAllowSame"> 允许重复入选</label></div>
-              <div class="field"><label>点歌端展示</label>
-                <label class="check"><input type="checkbox" id="cfgShowTarget"> 展示目标</label>
-                <label class="check"><input type="checkbox" id="cfgShowBlessing"> 展示祝福</label>
-              </div>
+          <div class="panel"><div class="panel-head"><h2>播放与展示</h2><span class="sub">PLAYBACK · DISPLAY</span></div><div class="panel-body">
+            <p class="settings-intro">设置默认搜索平台、抽选规则和点歌端展示效果。mock 仅用于测试。</p>
+            <div class="field"><label for="cfgPlatform">默认音乐平台</label><select class="select" id="cfgPlatform"></select></div>
+            <div class="settings-switches">
+              <label class="check"><input type="checkbox" id="cfgAllowSame"> 允许同一首歌重复入选</label>
+              <label class="check"><input type="checkbox" id="cfgShowTarget"> 展示目标</label>
+              <label class="check"><input type="checkbox" id="cfgShowBlessing"> 展示祝福</label>
+              <label class="check"><input type="checkbox" id="cfgTouch"> 开启触控特效</label>
             </div>
-            <div class="grid-3">
-              <div class="field"><label>下载并发</label><input class="input" id="cfgDlConcurrency" type="number" min="1" max="8"></div>
-              <div class="field"><label>下载重试次数</label><input class="input" id="cfgDlRetries" type="number" min="0" max="6"></div>
-              <div class="field"><label>音质策略</label><select class="select" id="cfgQuality"><option value="auto">自动</option><option value="lossless">优先无损</option><option value="high">高音质</option><option value="standard">标准</option></select></div>
-            </div>
+          </div></div>
+          <div class="panel"><div class="panel-head"><h2>下载设置</h2><span class="sub">DOWNLOAD QUEUE</span></div><div class="panel-body">
+            <p class="settings-intro">设置后台下载任务的并发、重试和文件保存方式。</p>
             <div class="grid-2">
-              <div class="field"><label>文件名模板</label><input class="input" id="cfgFilename" placeholder="{name} - {artist}"><div class="hint">可用 {name} {artist} {singer} {album} {platform} {id} {ext}</div></div>
-              <div class="field"><label>下载目录</label><input class="input" id="cfgDownloadDir" placeholder="留空使用 data/downloads"></div>
+              <div class="field"><label for="cfgDlConcurrency">下载并发</label><input class="input" id="cfgDlConcurrency" type="number" min="1" max="8"></div>
+              <div class="field"><label for="cfgDlRetries">下载重试次数</label><input class="input" id="cfgDlRetries" type="number" min="0" max="6"></div>
+              <div class="field"><label for="cfgAudioQuality">托管音乐服务音质</label><select class="select" id="cfgAudioQuality"><option value="auto">上游默认</option><option value="standard">标准</option><option value="higher">较高</option><option value="high">高品质</option><option value="lossless">无损</option><option value="hires">Hi-Res</option><option value="master">母带</option></select><div class="hint">仅对 go-music-api 生效；实际音质受平台和账号限制，上游可能降级。</div></div>
+              <div class="field"><label for="cfgFilename">文件名模板</label><input class="input" id="cfgFilename" placeholder="{name} - {artist}"><div class="hint">可用 {name} {artist} {singer} {album} {platform} {id} {ext}</div></div>
+              <div class="field"><label for="cfgDownloadDir">下载目录</label><input class="input" id="cfgDownloadDir" placeholder="留空使用 data/downloads"></div>
             </div>
-            <label class="check"><input type="checkbox" id="cfgLossless"> 优先无损音源</label>
-            <label class="check"><input type="checkbox" id="cfgTouch"> 开启触控特效（点击音符 / 滑动五线谱）</label>
-            <div class="form-actions"><button class="btn primary" id="saveRules">保存播放规则</button></div>
+            <div class="form-actions"><button class="btn primary" id="saveRules">保存播放与下载设置</button></div>
           </div></div>
         </div>
 
         <div class="settings-section" id="set-sources">
-          <div class="panel"><div class="panel-head"><h2>音乐源凭据</h2><span class="sub">AES-256-GCM AT REST</span></div><div class="panel-body">
-            <p class="muted tiny" style="margin-top:0">Cookie / Token 加密存储。留空表示清除；保持掩码不变表示保留原值。</p>
-            <div id="sourceRows"></div>
-            <div class="grid-2" style="margin-top:16px">
-              <div class="field"><label>go-music-dl 服务地址</label><input class="input" id="cfgMusicDlBase" placeholder="http://127.0.0.1:8080"></div>
-              <div class="field"><label>go-music-dl Token</label><input class="input" id="cfgMusicDlToken" placeholder="可选"></div>
+          <div class="panel"><div class="panel-head"><h2>本机音乐服务</h2><span class="sub">GO-MUSIC-API</span></div><div class="panel-body">
+            <p class="settings-intro">服务由 TSongs 托管，仅监听本机并使用随机令牌。平台 Cookie 保存在服务器 data/go-music-api/cookies.json，请限制该目录的系统访问权限。</p>
+            <div id="managedMusicStatus" role="status">正在读取状态…</div>
+            <div class="form-actions"><button class="btn primary" type="button" id="managedMusicStart">启用并启动</button><button class="btn" type="button" id="managedMusicStop">停用</button><button class="btn" type="button" id="managedMusicRefresh">刷新状态</button></div>
+            <div class="form-actions"><button class="btn" type="button" id="managedMusicUpdate">独立检查上游更新</button><span id="managedMusicUpdateStatus" role="status"></span></div>
+            <div class="grid-2"><div class="field"><label for="managedCookiePlatform">账号平台</label><select class="select" id="managedCookiePlatform"><option value="netease">网易云</option><option value="qq">QQ 音乐</option><option value="kuwo">酷我</option><option value="kugou">酷狗</option><option value="joox">JOOX</option></select></div><div class="field"><label for="managedCookie">Cookie（留空清除）</label><input class="input" type="password" autocomplete="off" id="managedCookie"></div></div>
+            <div class="form-actions"><button class="btn" type="button" id="managedCookieSave">保存平台 Cookie</button></div>
+            <div class="form-actions"><button class="btn" type="button" id="managedQualities">查询所选平台音质</button></div><div id="managedQualitiesResult" role="status"></div>
+            <div class="grid-2"><div class="field"><label for="managedQrPlatform">扫码登录平台</label><select class="select" id="managedQrPlatform"><option value="netease">网易云</option><option value="qq">QQ 音乐</option><option value="qq_wx">QQ 音乐（微信）</option><option value="kugou">酷狗</option></select></div></div>
+            <div class="form-actions"><button class="btn" type="button" id="managedQrStart">创建扫码会话</button><button class="btn" type="button" id="managedQrCheck">查询扫码状态</button></div><div id="managedQrStatus" role="status"></div><img id="managedQrImage" alt="登录二维码" referrerpolicy="no-referrer" hidden style="max-width:220px"><p><a id="managedQrLink" target="_blank" rel="noopener noreferrer" hidden>打开平台登录链接（可用手机访问）</a></p>
+          </div></div>
+          <div class="panel"><div class="panel-head"><h2>音乐源检测</h2><span class="sub">SEARCH · AUDIO PROBE</span></div><div class="panel-body">
+            <p class="settings-intro" id="musicBackendInfo"></p>
+            <p class="settings-intro">测试使用已保存的配置。搜索并逐首检测取流；检测只读取响应信息，不保证完整下载、音质或版权。mock 仅为测试占位音频。JOOX 直连需要服务端环境变量 JOOX_TOKEN。</p>
+            <div class="music-test-form">
+              <div class="field"><label for="musicTestPlatform">测试平台</label><select class="select" id="musicTestPlatform"></select></div>
+              <div class="field"><label for="musicTestQuery">歌名或歌手</label><input class="input" id="musicTestQuery" maxlength="30" value="晴天"></div>
+              <button class="btn primary" id="musicTestSearch" type="button">搜索歌曲</button>
             </div>
-            <div class="form-actions"><button class="btn primary" id="saveSources">保存音乐源</button></div>
+            <div id="musicTestStatus" class="music-test-status" role="status" aria-live="polite">选择平台后搜索。</div>
+            <div id="musicTestResults"></div>
+          </div></div>
+          <div class="panel"><div class="panel-head"><h2>备用下载服务</h2><span class="sub">GO-MUSIC-DL</span></div><div class="panel-body">
+            <p class="settings-intro">主音源取流失败时尝试此服务，仅用于下载，不改变搜索来源。Token 加密存储；保留掩码表示不修改，留空表示清除。</p>
+            <div class="grid-2">
+              <div class="field"><label for="cfgMusicDlBase">服务地址</label><input class="input" id="cfgMusicDlBase" placeholder="http://127.0.0.1:8080"></div>
+              <div class="field"><label for="cfgMusicDlToken">Token</label><input class="input" id="cfgMusicDlToken" type="password" placeholder="可选" autocomplete="off"></div>
+            </div>
+            <div class="form-actions"><button class="btn primary" id="saveSources">保存备用服务</button></div>
           </div></div>
         </div>
 
@@ -729,6 +791,11 @@ table.data tbody tr:hover{background:#f7f8fa}
   function closeMobile() { $('app').classList.remove('mobile-open'); }
 
   function showPage(name) {
+    if (settingsSaving && state.page === 'settings' && name !== 'settings') { toast('设置正在保存，请稍候'); return; }
+    if (state.page === 'settings' && name !== 'settings' && settingsDirty()) {
+      if (!confirm('设置有未保存的修改，离开并放弃这些修改吗？')) return;
+      renderConfig(); rememberSettings();
+    }
     state.page = name;
     var buttons = document.querySelectorAll('.menu-item');
     Array.prototype.forEach.call(buttons, function (b) { b.classList.toggle('active', b.getAttribute('data-page') === name); });
@@ -738,7 +805,7 @@ table.data tbody tr:hover{background:#f7f8fa}
       requests: ['点歌列表', 'REQUEST STREAM'], playlist: ['今日播放', 'PLAYBACK QUEUE'],
       history: ['历史记录', 'SESSION ARCHIVE'], blacklist: ['歌曲黑名单', 'DENY LIST'], settings: ['设置', 'SYSTEM CONFIG']
     };
-    setPageTitle(titles[name][0], titles[name][1]);
+    setPageTitle((titles[name] || [name, ''])[0], (titles[name] || ['', ''])[1]);
     closeMobile();
     $('content').scrollTop = 0;
     if (name === 'requests') loadRequests();
@@ -759,6 +826,10 @@ table.data tbody tr:hover{background:#f7f8fa}
       $('statPlaylist').textContent = data.playlistCount || 0;
       $('statBlacklist').textContent = data.blacklistCount || 0;
       $('statDownloads').textContent = (data.downloadCounts && (data.downloadCounts.waiting + data.downloadCounts.downloading)) || 0;
+      var counts = data.downloadCounts || {};
+      $('overviewPublication').textContent = '歌单：' + (data.published ? '已发布' : '未发布') + ' · ' + (data.playlistCount || 0) + ' 首';
+      $('overviewDownloads').textContent = '下载：待处理 ' + ((counts.waiting || 0) + (counts.downloading || 0)) + ' · 失败 ' + (counts.failed || 0);
+      $('overviewNextOpen').textContent = data.nextOpenAt ? '下次开放：' + new Date(data.nextOpenAt).toLocaleString() : '';
       setPhase(data.phase);
       if (!state.req.date) {
         state.req.date = data.sessionDate;
@@ -858,8 +929,17 @@ table.data tbody tr:hover{background:#f7f8fa}
 
   $('loginBtn').onclick = login;
   $('loginPassword').addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
-  $('logoutBtn').onclick = function () { logout(false); };
+  $('logoutBtn').onclick = function () {
+    if (settingsSaving) { toast('设置正在保存，请稍候'); return; }
+    if (settingsDirty() && !confirm('设置有未保存的修改，退出并放弃这些修改吗？')) return;
+    if (settingsDirty()) { renderConfig(); rememberSettings(); }
+    logout(false);
+  };
+  $('overviewPublication').onclick = function () { showPage('playlist'); };
+  $('overviewDownloads').onclick = function () { showPage('playlist'); document.getElementById('dlReload').focus(); };
   $('refreshBtn').onclick = function () {
+    if (settingsSaving) { toast('设置正在保存，请稍候'); return; }
+    if (state.page === 'settings' && settingsDirty() && !confirm('设置有未保存的修改，刷新并放弃这些修改吗？')) return;
     loadOverview();
     if (state.page === 'requests') loadRequests();
     if (state.page === 'playlist') loadPlaylist();
@@ -875,6 +955,8 @@ table.data tbody tr:hover{background:#f7f8fa}
   $('menuToggle').onclick = function () { $('app').classList.toggle('mobile-open'); };
   $('mobileVeil').onclick = closeMobile;
   Array.prototype.forEach.call(document.querySelectorAll('.menu-item'), function (b) {
+    var label = b.querySelector('span');
+    if (label) b.title = label.textContent;
     b.onclick = function () { showPage(b.getAttribute('data-page')); };
   });
 
@@ -918,7 +1000,8 @@ table.data tbody tr:hover{background:#f7f8fa}
       state.pl.items = data.items || [];
       state.pl.publication = data.publication || null;
       var seed = (data.publication && data.publication.seed) || (state.pl.items[0] && state.pl.items[0].seed) || '';
-      $('plSeedTag').textContent = 'SEED ' + (seed || '--');
+      $('plSeedTag').textContent = seed ? 'SEED ' + seed.slice(0, 12) + '…' : 'SEED --';
+      $('plSeedTag').title = seed;
       $('plDateLabel').textContent = state.pl.date;
       if (!state.pl.items.length) {
         $('plBody').innerHTML = '';
@@ -931,7 +1014,7 @@ table.data tbody tr:hover{background:#f7f8fa}
             '<td><span class="cell-song">' + esc(item.songName) + '</span><span class="cell-sub">' + esc(item.target || '') + '</span></td>' +
             '<td>' + esc(item.singer || '未知') + '</td>' +
             '<td><span class="tag">' + esc(item.platform || '--') + '</span></td>' +
-            '<td class="mono tiny">' + (Number(item.weight) || 0).toFixed(3) + '</td>' +
+            '<td class="mono tiny">' + esc(item.selectedAt ? fmtClock(item.selectedAt) : '--') + '</td>' +
             '<td>' + (item.adminPicked ? '<span class="tag magenta">管理员加入</span>' : '<span class="tag">算法抽取</span>') + '</td>' +
             '<td><div class="actions">' +
               '<button class="btn sm" data-pl-act="download" data-id="' + item.id + '">下载</button>' +
@@ -977,10 +1060,16 @@ table.data tbody tr:hover{background:#f7f8fa}
     setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
   }
 
+  var dlPage = 1, dlItems = [], dlPages = 1, dlLoadSeq = 0;
   async function loadDownloads() {
+    var seq = ++dlLoadSeq;
     try {
-      var data = await api('/api/admin/downloads?page=1&pageSize=50');
+      var data = await api('/api/admin/downloads?page=' + dlPage + '&pageSize=50&status=' + encodeURIComponent($('dlFilter').value));
+      if (seq !== dlLoadSeq) return;
+      dlPages = Math.max(1, Math.ceil(data.total / data.pageSize));
+      if (dlPage > dlPages) { dlPage = dlPages; return loadDownloads(); }
       var items = data.items || [];
+      dlItems = items;
       $('dlBody').innerHTML = items.length ? items.map(function (task) {
         var pct = task.totalBytes > 0 ? Math.min(100, Math.round(task.bytes / task.totalBytes * 100)) : (task.status === 'success' ? 100 : 0);
         return '<tr>' +
@@ -989,7 +1078,7 @@ table.data tbody tr:hover{background:#f7f8fa}
           '<td><span class="tag">' + esc(task.platform || '--') + '</span></td>' +
           '<td>' + downloadStatusTag(task.status) + '</td>' +
           '<td class="mono tiny">' + pct + '% <span class="muted">' + (task.bytes || 0) + 'B</span></td>' +
-          '<td class="tiny muted" title="' + attr(task.error || '') + '">' + esc((task.error || '').slice(0, 60)) + '</td>' +
+          '<td class="tiny" style="max-width:280px;overflow-wrap:anywhere">' + esc(task.error || (task.status === 'failed' ? '未提供失败原因' : '—')) + '</td>' +
           '<td><div class="actions">' +
             (task.status === 'failed' || task.status === 'canceled' ? '<button class="btn sm" data-dl-act="retry" data-id="' + task.id + '">重试</button>' : '') +
             (task.status === 'waiting' || task.status === 'downloading' ? '<button class="btn sm" data-dl-act="cancel" data-id="' + task.id + '">取消</button>' : '') +
@@ -998,10 +1087,31 @@ table.data tbody tr:hover{background:#f7f8fa}
       }).join('') : '<tr><td colspan="7"><div class="empty">暂无下载任务。</div></td></tr>';
       var counts = data.counts || {};
       $('statDownloads').textContent = (counts.waiting || 0) + (counts.downloading || 0);
+      $('dlSummary').textContent = '筛选结果 ' + data.total + ' 条 · 全部失败 ' + (counts.failed || 0) + ' 条';
+      $('dlPage').textContent = '第 ' + dlPage + ' / ' + dlPages + ' 页';
+      $('dlPrev').disabled = dlPage <= 1;
+      $('dlNext').disabled = dlPage >= dlPages;
+      $('dlRetryFailed').disabled = !items.some(function (task) { return task.status === 'failed'; });
     } catch (err) {
+      if (seq !== dlLoadSeq) return;
+      dlItems = []; $('dlRetryFailed').disabled = true;
       $('dlBody').innerHTML = '<tr><td colspan="7"><div class="empty">' + esc(err.message) + '</div></td></tr>';
     }
   }
+
+  $('dlFilter').onchange = function () { dlPage = 1; loadDownloads(); };
+  $('dlPrev').onclick = function () { if (dlPage > 1) { dlPage--; loadDownloads(); } };
+  $('dlNext').onclick = function () { if (dlPage < dlPages) { dlPage++; loadDownloads(); } };
+  $('dlRetryFailed').onclick = async function () {
+    var button = this;
+    var ids = dlItems.filter(function (task) { return task.status === 'failed'; }).map(function (task) { return task.id; });
+    if (!ids.length || !await ask('重试当前页的 ' + ids.length + ' 个失败任务？其他页及已取消任务不受影响。', '批量重试')) return;
+    button.disabled = true;
+    var results = await Promise.allSettled(ids.map(function (id) { return api('/api/admin/downloads/' + id + '/retry', { method: 'POST' }); }));
+    var ok = results.filter(function (result) { return result.status === 'fulfilled'; }).length;
+    toast('已重新入队 ' + ok + ' 个，未能重试 ' + (ids.length - ok) + ' 个', ok === ids.length ? 'ok' : 'err');
+    await loadDownloads();
+  };
 
   async function downloadAction(act, id) {
     try {
@@ -1204,18 +1314,54 @@ table.data tbody tr:hover{background:#f7f8fa}
   function setValue(id, value) { var el = $(id); if (el) el.value = value == null ? '' : value; }
   function setChecked(id, value) { var el = $(id); if (el) el.checked = Boolean(value); }
 
+  var settingsBaseline = {}, settingsSaving = false;
+  var trackedSettings = ['schedule', 'rules', 'sources', 'update'];
+  function settingsSnapshot(name) {
+    var section = $('set-' + name);
+    var controls = section.querySelectorAll('input,select,textarea');
+    return JSON.stringify(Array.prototype.filter.call(controls, function (el) {
+      return ['musicTestPlatform', 'musicTestQuery', 'managedCookiePlatform', 'managedCookie', 'managedQrPlatform'].indexOf(el.id) === -1;
+    }).map(function (el) { return [el.id || el.getAttribute('data-week-day') || el.getAttribute('data-week-start') || el.getAttribute('data-week-end'), el.type === 'checkbox' ? el.checked : el.value]; }));
+  }
+  function rememberSettings() { trackedSettings.forEach(function (name) { settingsBaseline[name] = settingsSnapshot(name); }); }
+  function settingsDirty() { return state.settingsLoaded && trackedSettings.some(function (name) { return settingsBaseline[name] !== settingsSnapshot(name); }); }
+  window.addEventListener('beforeunload', function (event) {
+    if (!settingsDirty()) return;
+    event.preventDefault(); event.returnValue = '';
+  });
+
   async function loadConfig() {
     try {
       var data = await api('/api/admin/config');
       state.config = data.config;
       state.sourcePlatforms = data.platforms || Object.keys(data.config.sources || {});
+      state.musicBackend = data.musicBackend || 'direct';
       renderConfig();
+      loadManagedMusic();
       state.settingsLoaded = true;
+      rememberSettings();
       if ($('set-notices').classList.contains('active')) loadNotices();
       if ($('set-update').classList.contains('active')) loadUpdate();
       if ($('set-logs').classList.contains('active')) loadLogs();
     } catch (err) { toast(err.message, 'err'); }
   }
+
+  async function loadManagedMusic() {
+    try {
+      var data = await api('/api/admin/music/service');
+      var s = data.status;
+      $('managedMusicStatus').textContent = (s.running ? '运行中' : (s.starting ? '正在启动' : '未运行')) + (s.installed ? '' : ' · 未安装托管版程序') + (s.error ? ' · ' + s.error : '') + '；已配置账号：' + (Object.keys(data.cookies || {}).filter(function (k) { return data.cookies[k]; }).join('、') || '无');
+    } catch (err) { $('managedMusicStatus').textContent = err.message; }
+  }
+  $('managedMusicStart').addEventListener('click', async function () { try { await api('/api/admin/music/service/start', { method: 'POST' }); await loadConfig(); toast('音乐服务已启动'); } catch (err) { toast(err.message, 'err'); await loadManagedMusic(); } });
+  $('managedMusicStop').addEventListener('click', async function () { try { await api('/api/admin/music/service/stop', { method: 'POST' }); await loadConfig(); toast('音乐服务已停用'); } catch (err) { toast(err.message, 'err'); } });
+  $('managedMusicRefresh').addEventListener('click', loadManagedMusic);
+  $('managedMusicUpdate').addEventListener('click', async function () { var button = this; button.disabled = true; $('managedMusicUpdateStatus').textContent = '正在检查…'; try { var d = await api('/api/admin/music/service/update'); $('managedMusicUpdateStatus').textContent = '上游提交：' + d.latest.slice(0, 12) + '；本机构建：' + (d.current ? d.current.slice(0, 12) : '未知') + (d.modified ? '（含本地修改）' : '') + '。仅检查，不会自动覆盖托管补丁。'; } catch (err) { $('managedMusicUpdateStatus').textContent = err.message; } finally { button.disabled = false; } });
+  $('managedCookieSave').addEventListener('click', async function () { try { await api('/api/admin/music/service/cookie', { method: 'POST', body: { platform: $('managedCookiePlatform').value, cookie: $('managedCookie').value } }); $('managedCookie').value = ''; await loadManagedMusic(); toast('Cookie 已保存'); } catch (err) { toast(err.message, 'err'); } });
+  $('managedQualities').addEventListener('click', async function () { try { var d = await api('/api/admin/music/service/qualities?platform=' + encodeURIComponent($('managedCookiePlatform').value)); var choices = d.data && d.data.qualities; $('managedQualitiesResult').textContent = Array.isArray(choices) && choices.length ? '平台档位（不代表当前账号均可用）：' + choices.map(function (q) { return (q.label || q.value) + (q.vip ? '（需会员）' : ''); }).join('、') : '该平台未提供音质档位。'; } catch (err) { $('managedQualitiesResult').textContent = err.message; } });
+  var managedQrId = '';
+  $('managedQrStart').addEventListener('click', async function () { managedQrId = ''; $('managedQrImage').hidden = true; $('managedQrLink').hidden = true; try { var d = await api('/api/admin/music/service/qr', { body: { source: $('managedQrPlatform').value } }); managedQrId = d.id; if (d.image) { $('managedQrImage').src = d.image; $('managedQrImage').hidden = false; } if (d.url) { $('managedQrLink').href = d.url; $('managedQrLink').hidden = false; } $('managedQrStatus').textContent = d.image || d.url ? '请在平台完成登录，然后查询状态。登录链接请勿分享。' : '平台未返回可显示的二维码或链接。'; } catch (err) { $('managedQrStatus').textContent = err.message; } });
+  $('managedQrCheck').addEventListener('click', async function () { if (!managedQrId) { $('managedQrStatus').textContent = '请先创建扫码会话。'; return; } try { var d = await api('/api/admin/music/service/qr/check', { body: { id: managedQrId } }); $('managedQrStatus').textContent = '登录状态：' + ({ waiting: '等待扫码', scanned: '已扫码，请确认', success: '登录成功', expired: '已过期', failed: '失败' }[d.status] || d.status); if (['success', 'expired', 'failed'].indexOf(d.status) !== -1) { managedQrId = ''; $('managedQrImage').hidden = true; $('managedQrLink').hidden = true; await loadManagedMusic(); } } catch (err) { $('managedQrStatus').textContent = err.message; } });
 
   var WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -1249,10 +1395,22 @@ table.data tbody tr:hover{background:#f7f8fa}
       var start = row.querySelector('[data-week-start]').value.trim();
       var end = row.querySelector('[data-week-end]').value.trim();
       if (!days.length && !start && !end) continue;
-      if (!days.length || !start || !end) { toast('请补全星期与起止时间', 'err'); return null; }
+      if (!days.length || !validTime(start) || !validTime(end) || timeMinutes(start) === timeMinutes(end)) { toast('请补全星期，填写有效且不同的起止时间', 'err'); return null; }
       slots.push({ days: days, start: start, end: end });
     }
+    if (slots.length > 21) { toast('按星期设定的时段最多 21 段', 'err'); return null; }
     return slots;
+  }
+
+  function validTime(value) {
+    var match = /^(\d{1,2}):(\d{2})$/.exec(value);
+    return Boolean(match && Number(match[1]) < 24 && Number(match[2]) < 60);
+  }
+  function timeMinutes(value) { var parts = value.split(':'); return Number(parts[0]) * 60 + Number(parts[1]); }
+  function invalidField(id, message) { var el = $(id); el.focus(); toast(message, 'err'); return false; }
+  function validNumber(id) {
+    var el = $(id), n = Number(el.value);
+    return el.value !== '' && Number.isInteger(n) && n >= Number(el.min) && n <= Number(el.max);
   }
 
   function renderConfig() {
@@ -1268,15 +1426,21 @@ table.data tbody tr:hover{background:#f7f8fa}
     $('cfgPlatform').innerHTML = state.sourcePlatforms.map(function (p) {
       return '<option value="' + attr(p) + '"' + (p === c.musicPlatform ? ' selected' : '') + '>' + esc(p) + '</option>';
     }).join('');
+    var testPlatform = $('musicTestPlatform');
+    var previousPlatform = testPlatform.value;
+    testPlatform.innerHTML = state.sourcePlatforms.filter(function (p) { return p !== 'all'; }).map(function (p) {
+      return '<option value="' + attr(p) + '">' + esc(p) + '</option>';
+    }).join('');
+    testPlatform.value = previousPlatform || c.musicPlatform || 'mock';
+    $('musicBackendInfo').textContent = '当前后端：' + ({ managed: '本机托管 go-music-api', 'managed-offline': '本机托管服务未运行（不会自动切换直连）', direct: '直连搜索 / 第三方取流', 'go-music-api': 'go-music-api 环境变量上游', 'music-api': 'music-api 环境变量上游' }[state.musicBackend] || state.musicBackend) + '。默认平台在“播放规则”中保存；go-music-dl 仅作为下载备用。';
     setChecked('cfgAllowSame', c.allowSameSong);
     setChecked('cfgShowTarget', c.showTarget);
     setChecked('cfgShowBlessing', c.showBlessing);
     setValue('cfgDlConcurrency', c.downloadConcurrency || 4);
     setValue('cfgDlRetries', c.downloadRetries == null ? 3 : c.downloadRetries);
-    setValue('cfgQuality', c.audioQuality || 'auto');
+    setValue('cfgAudioQuality', c.audioQuality || 'auto');
     setValue('cfgFilename', c.downloadFilenameTemplate || '{name} - {artist}');
     setValue('cfgDownloadDir', c.downloadDir || '');
-    setChecked('cfgLossless', c.preferLossless);
     setChecked('cfgTouch', c.touchEffects !== false);
     renderWeekRows(c.weeklySchedule || []);
 
@@ -1287,25 +1451,26 @@ table.data tbody tr:hover{background:#f7f8fa}
     $('updCurrent').textContent = 'v' + (c.version || '2.0.0');
     $('secMasterKey').textContent = c.masterKeyConfigured ? '已通过环境变量配置主密钥' : '使用 data/master.key 自动生成（AES-256-GCM）';
 
-    var rows = state.sourcePlatforms.map(function (p) {
-      var s = (c.sources && c.sources[p]) || { cookie: '', token: '' };
-      return '<div class="secret-row"><div class="pname">' + esc(p) + '</div>' +
-        '<input class="input" id="src-' + attr(p) + '-cookie" value="' + attr(s.cookie || '') + '" placeholder="Cookie（留空清除）" autocomplete="off">' +
-        '<input class="input" id="src-' + attr(p) + '-token" value="' + attr(s.token || '') + '" placeholder="Token（留空清除）" autocomplete="off"></div>';
-    }).join('');
-    $('sourceRows').innerHTML = rows;
     setValue('cfgMusicDlBase', c.musicDlBaseUrl || '');
     setValue('cfgMusicDlToken', c.musicDlToken || '');
   }
 
   async function saveConfig(patch, message) {
+    if (settingsSaving) return;
+    settingsSaving = true;
+    var section = document.querySelector('.settings-section.active');
+    var controls = Array.prototype.slice.call(section.querySelectorAll('input,select,textarea,button'));
+    var disabled = controls.map(function (el) { return el.disabled; });
+    controls.forEach(function (el) { el.disabled = true; });
     try {
       var data = await api('/api/admin/config', { method: 'PUT', body: { config: patch } });
       state.config = data.config;
       renderConfig();
+      rememberSettings();
       toast(message || '设置已保存', 'ok');
       await loadOverview();
     } catch (err) { toast(err.message, 'err'); }
+    finally { controls.forEach(function (el, i) { el.disabled = disabled[i]; }); settingsSaving = false; }
   }
 
   $('weekAdd').onclick = function () {
@@ -1319,11 +1484,16 @@ table.data tbody tr:hover{background:#f7f8fa}
   });
 
   $('saveSchedule').onclick = function () {
+    if (!validTime($('cfgRollover').value.trim())) return invalidField('cfgRollover', '服务日滚动时刻请输入有效的 HH:MM');
+    if (!validTime($('cfgDeadline').value.trim())) return invalidField('cfgDeadline', '截止时间请输入有效的 HH:MM');
+    if (!validNumber('cfgDailyLimit')) return invalidField('cfgDailyLimit', '每日点歌上限请输入 0–10 的整数');
+    if (!validNumber('cfgDailySongs')) return invalidField('cfgDailySongs', '每日歌曲数请输入 1–50 的整数');
     var lines = $('cfgWindows').value.split(/\r?\n/).map(function (line) { return line.trim(); }).filter(Boolean);
+    if (lines.length > 24) return invalidField('cfgWindows', '开放时段最多 24 段');
     var windows = [];
     for (var i = 0; i < lines.length; i += 1) {
       var m = /^(\d{1,2}:\d{2})\s*[-~—至]\s*(\d{1,2}:\d{2})$/.exec(lines[i]);
-      if (!m) { toast('时段格式错误：' + lines[i], 'err'); return; }
+      if (!m || !validTime(m[1]) || !validTime(m[2])) return invalidField('cfgWindows', '时段格式错误：' + lines[i]);
       windows.push({ start: m[1], end: m[2] });
     }
     var next = $('cfgNextOpen').value;
@@ -1342,6 +1512,11 @@ table.data tbody tr:hover{background:#f7f8fa}
   };
 
   $('saveRules').onclick = function () {
+    if (!validNumber('cfgDlConcurrency')) return invalidField('cfgDlConcurrency', '下载并发请输入 1–8 的整数');
+    if (!validNumber('cfgDlRetries')) return invalidField('cfgDlRetries', '重试次数请输入 0–6 的整数');
+    var filename = $('cfgFilename').value.trim();
+    if (!filename) return invalidField('cfgFilename', '请输入文件名模板');
+    if (/[{}]/.test(filename.replace(/\{(?:name|artist|singer|album|platform|id|ext)\}/g, ''))) return invalidField('cfgFilename', '文件名模板含有未知或不完整的占位符');
     saveConfig({
       musicPlatform: $('cfgPlatform').value,
       allowSameSong: $('cfgAllowSame').checked,
@@ -1349,30 +1524,65 @@ table.data tbody tr:hover{background:#f7f8fa}
       showBlessing: $('cfgShowBlessing').checked,
       downloadConcurrency: Number($('cfgDlConcurrency').value),
       downloadRetries: Number($('cfgDlRetries').value),
-      audioQuality: $('cfgQuality').value,
+      audioQuality: $('cfgAudioQuality').value,
       downloadFilenameTemplate: $('cfgFilename').value.trim(),
       downloadDir: $('cfgDownloadDir').value.trim(),
-      preferLossless: $('cfgLossless').checked,
       touchEffects: $('cfgTouch').checked
-    }, '播放规则已保存');
+    }, '播放与下载设置已保存');
   };
 
   $('saveSources').onclick = function () {
-    var sources = {};
-    state.sourcePlatforms.forEach(function (p) {
-      sources[p] = {
-        cookie: ($('src-' + p + '-cookie') || {}).value || '',
-        token: ($('src-' + p + '-token') || {}).value || ''
-      };
-    });
+    var base = $('cfgMusicDlBase').value.trim();
+    if (base) {
+      try { var url = new URL(base); if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error(); }
+      catch (_) { return invalidField('cfgMusicDlBase', '请输入有效的 HTTP(S) 服务地址，不能包含账号密码'); }
+    }
     saveConfig({
-      sources: sources,
       musicDlBaseUrl: $('cfgMusicDlBase').value.trim(),
       musicDlToken: $('cfgMusicDlToken').value.trim()
-    }, '音乐源凭据已加密保存');
+    }, '备用下载服务已保存');
   };
 
+  var musicTestItems = [];
+  var musicTestGeneration = 0;
+  $('musicTestSearch').onclick = async function () {
+    var button = this;
+    var generation = ++musicTestGeneration;
+    musicTestItems = [];
+    $('musicTestResults').innerHTML = '';
+    $('musicTestStatus').textContent = '正在搜索，请稍候…';
+    button.disabled = true;
+    try {
+      var data = await api('/api/admin/music/search', { body: { platform: $('musicTestPlatform').value, q: $('musicTestQuery').value.trim() } });
+      if (generation !== musicTestGeneration) return;
+      musicTestItems = data.items || [];
+      $('musicTestStatus').textContent = musicTestItems.length ? '找到 ' + musicTestItems.length + ' 首' + (data.cached ? '（缓存）' : '') + '，点击检测取流。' : '没有找到歌曲。';
+      $('musicTestResults').innerHTML = musicTestItems.map(function (item, index) {
+        return '<div class="music-result"><div class="music-result-title"><b>' + esc(item.name) + '</b> · ' + esc(item.singer) + '<span class="music-result-meta tiny">' + esc(item.album || '未知专辑') + ' · ' + fmtDuration(item.durationSec) + '</span></div>' +
+          '<button class="btn sm" type="button" data-music-probe="' + index + '">检测取流</button><span class="tiny" data-music-result="' + index + '"></span></div>';
+      }).join('');
+    } catch (err) { if (generation === musicTestGeneration) $('musicTestStatus').textContent = '搜索失败：' + err.message; }
+    finally { button.disabled = false; }
+  };
+  $('musicTestResults').addEventListener('click', async function (event) {
+    var button = event.target.closest('[data-music-probe]');
+    if (!button) return;
+    var index = Number(button.getAttribute('data-music-probe'));
+    var song = musicTestItems[index];
+    var result = button.parentNode.querySelector('[data-music-result]');
+    if (!song || !result) return;
+    button.disabled = true;
+    result.textContent = '检测中…';
+    try {
+      var data = await api('/api/admin/music/precheck', { body: { song: { id: song.id, platform: song.platform } } });
+      result.textContent = data.ok ? (song.platform === 'mock' ? 'mock 占位音频' : '可取流 · ' + (data.ext || '音频') + (data.previewOnly ? ' · 可能仅试听' : '')) : (data.error || '无法取流');
+    } catch (err) { result.textContent = '检测失败：' + err.message; }
+    finally { button.disabled = false; }
+  });
+
   $('saveUpdate').onclick = function () {
+    var repo = $('cfgUpdateRepo').value.trim();
+    if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) return invalidField('cfgUpdateRepo', '仓库格式应为 owner/repo');
     saveConfig({
       updateEnabled: $('cfgUpdateEnabled').checked,
       autoUpdate: $('cfgAutoUpdate').checked,
@@ -1591,6 +1801,12 @@ table.data tbody tr:hover{background:#f7f8fa}
   Array.prototype.forEach.call(document.querySelectorAll('.subtab'), function (tab) {
     tab.onclick = function () {
       var name = tab.getAttribute('data-sub');
+      if (settingsSaving) { toast('设置正在保存，请稍候'); return; }
+      var current = document.querySelector('.settings-section.active');
+      if (current && current.id !== 'set-' + name && settingsDirty()) {
+        if (!confirm('设置有未保存的修改，切换并放弃这些修改吗？')) return;
+        renderConfig(); rememberSettings();
+      }
       Array.prototype.forEach.call(document.querySelectorAll('.subtab'), function (t) { t.classList.toggle('active', t === tab); });
       Array.prototype.forEach.call(document.querySelectorAll('.settings-section'), function (s) { s.classList.toggle('active', s.id === 'set-' + name); });
       if (name === 'notices') loadNotices();

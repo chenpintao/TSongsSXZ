@@ -180,7 +180,7 @@ async function processTask(task) {
   running.set(task.id, controller);
   const tempPath = path.join(downloadDir(), `.part-${task.id}`);
   let current = task;
-  const retries = Math.max(0, Math.min(6, Number(cfg.downloadRetries) || 3));
+  const retries = Math.max(0, Math.min(6, Number(cfg.downloadRetries ?? 3)));
   let lastError = null;
 
   try {

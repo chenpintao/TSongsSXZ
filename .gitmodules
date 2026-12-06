@@ -1,3 +1,0 @@
-[submodule "external/go-music-api"]
-	path = server/go-music-api
-	url = https://github.com/guohuiyuan/go-music-api.git

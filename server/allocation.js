@@ -11,7 +11,7 @@ const day = (s) => Math.floor(Date.parse(`${s}T00:00:00Z`) / 86400000);
 const artists = (s) => String(s || '').split(/\s*(?:\/|、|&|feat\.?|ft\.?|与|和)\s*/i).map(normalizeText).filter(Boolean);
 const esc = (v) => String(v === '' || v == null ? '-' : v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 
-function allocate({ submissions = [], publications = [], date, seed, isBlacklisted = () => false, existing = [], replacement = false }) {
+function allocate({ submissions = [], publications = [], date, seed, isBlacklisted = () => false, existing = [], replacement = false, limit = 6 }) {
   if (!date || !Number.isFinite(day(date))) throw new Error('排播日期无效');
   if (!seed) throw new Error('公开种子不能为空');
   const groups = new Map();
@@ -82,8 +82,8 @@ function allocate({ submissions = [], publications = [], date, seed, isBlacklist
     if (waiting <= 7) choose('全池随机', () => true, () => 0);
   }
   const gradeCount = (grade) => [...existing, ...picked].filter((p) => (p.grade || '未知') === grade).length;
-  const limit = replacement ? 1 : 6;
-  while (picked.length < limit && choose('补满池', () => true, (a, b) => gradeCount(a.grade) - gradeCount(b.grade))) {}
+  const targetLimit = replacement ? 1 : Math.max(1, Math.min(50, Math.floor(Number(limit) || 6)));
+  while (picked.length < targetLimit && choose('补满池', () => true, (a, b) => gradeCount(a.grade) - gradeCount(b.grade))) {}
   return { items: picked, totalDurationSec: picked.reduce((sum, p) => sum + (Number(p.durationSec || p.duration_sec) || 180), 0), eligibleCount: candidates.length, candidates: list, listHash, encoded, finalSeed, version: VERSION, date, seed, waiting, k, expectedWaitDays: Math.ceil(waiting / k), skipped };
 }
 

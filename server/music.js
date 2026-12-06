@@ -50,7 +50,8 @@ async function search(query, { platforms = null, all = false } = {}) {
   if (!v.ok) return { ok: false, error: v.error };
   const cfg = getConfig();
   const target = all ? 'all' : (Array.isArray(platforms) && platforms.length ? platforms.join(',') : cfg.musicPlatform);
-  const key = `music:search:v2:${target}:${normalizeText(v.q)}`;
+  const backend = require('./managed-music').connection() ? 'managed' : (cfg.managedMusicEnabled ? 'managed-offline' : (process.env.GO_MUSIC_API_BASE_URL || process.env.MUSIC_API_BASE_URL || 'direct'));
+  const key = `music:search:v3:${backend}:${target}:${normalizeText(v.q)}`;
   const cached = cacheGet(key);
   if (cached) return { ok: true, items: cached, cached: true };
 

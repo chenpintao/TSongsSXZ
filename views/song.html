@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-step="1">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#F4F1EA">
 <title>TSONGS · 校园点歌终端</title>
 <link rel="stylesheet" href="/vendor/katex/katex.min.css">
@@ -87,6 +87,7 @@
     font-size: 14px;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
+    touch-action: pan-y;
   }
   button, input, textarea { font: inherit; color: inherit; }
   button {
@@ -107,6 +108,7 @@
   ::-webkit-scrollbar-track { background: transparent; }
   input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; }
   .hidden { display: none !important; }
+  .mob-only { display: none; }
 
   /* ── 氛围层：只负责气氛 ── */
   .atmos { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
@@ -420,12 +422,12 @@
   }
   .stage[data-dir="back"] .page.active { animation-name: pageInBack; }
   @keyframes pageIn {
-    from { opacity: 0; transform: translateX(16px); filter: blur(3px); }
-    to { opacity: 1; transform: none; filter: none; }
+    from { opacity: 0; transform: translateX(16px); }
+    to { opacity: 1; transform: none; }
   }
   @keyframes pageInBack {
-    from { opacity: 0; transform: translateX(-16px); filter: blur(3px); }
-    to { opacity: 1; transform: none; filter: none; }
+    from { opacity: 0; transform: translateX(-16px); }
+    to { opacity: 1; transform: none; }
   }
   .page-head {
     display: flex;
@@ -723,6 +725,8 @@
   }
 
   .track[data-state="active"] { background: var(--accent-soft); }
+  .track.selection-pop { animation: selectionPop .3s var(--ease); }
+  @keyframes selectionPop { 50% { transform: scale(.985); } }
   .track[data-state="active"]::before { transform: translateY(-50%) scaleY(1); }
   .track[data-state="active"] .track__no,
   .track[data-state="active"] .track__title { color: var(--accent); }
@@ -1040,6 +1044,10 @@
   }
   .ban__empty { padding: 26px 10px; color: var(--ink-4); font-size: 11px; text-align: center; }
   .ban__foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
     padding: 11px 17px 13px;
     border-top: 1px solid var(--line);
     color: var(--ink-4);
@@ -1348,6 +1356,7 @@
     display: grid;
     place-items: center;
     padding: 24px;
+    overflow-y: auto;
     background: rgba(244, 241, 234, .8);
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
@@ -1355,8 +1364,9 @@
   .status-card {
     position: relative;
     width: min(520px, 100%);
+    max-height: 100%;
     padding: 32px;
-    overflow: hidden;
+    overflow-y: auto;
     border: 1px solid var(--line-strong);
     border-radius: var(--r-l);
     background: linear-gradient(180deg, var(--surface), var(--surface-2));
@@ -1460,13 +1470,13 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-width: 64px;
-    height: 34px;
-    padding: 0 11px;
+    min-width: 78px;
+    height: 40px;
+    padding: 0 13px;
     justify-content: center;
     border: 1px solid var(--line-strong);
     border-radius: var(--r-pill);
-    background: var(--surface);
+    background: linear-gradient(135deg, #fff, #fff7f9);
     color: var(--ink-3);
     font-size: 12px;
     transition: color .18s, border-color .18s, background .18s, transform .18s;
@@ -1475,7 +1485,9 @@
   .pl-like[aria-pressed="true"] {
     color: var(--a1);
     border-color: rgba(163, 62, 97, .4);
-    background: rgba(163, 62, 97, .07);
+    background: #a33e61;
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(163, 62, 97, .2);
   }
   .pl-like.pulse { animation: likePulse .42s var(--ease); }
   @keyframes likePulse {
@@ -1483,7 +1495,7 @@
     50% { transform: scale(1.08); }
     100% { transform: scale(1); }
   }
-  .pl-like__icon { font-size: 13px; line-height: 1; }
+  .pl-like__icon { font-size: 16px; line-height: 1; }
   .pl-like__count { font-family: var(--font-mono); font-size: 11px; min-width: 1ch; }
   .playlist-empty {
     flex: 1;
@@ -1517,12 +1529,14 @@
     pointer-events: none;
     touch-action: none;
   }
+  html:not(.fx-on) #fxCanvas { display: none; }
   html.perf-lite #fxCanvas { display: none; }
-  html.fx-on body { touch-action: none; }
+  /* 列表保留原生滚动；其他区域的触控轨迹由触摸事件绘制。 */
   html.perf-lite .atmos::before,
   html.perf-lite .scanline { display: none; }
   html.perf-lite .page.active,
   html.perf-lite .pl-item { animation: none; }
+  html.perf-lite .track.selection-pop, html.perf-lite .pl-like.pulse { animation: none; }
   html.perf-lite .brand i { animation: none; }
   html.perf-lite .modal,
   html.perf-lite .modal-card { animation: none; }
@@ -1729,16 +1743,38 @@
     .panel { grid-template-columns: minmax(0, 1fr) 280px; }
   }
   @media (max-width: 900px) {
-    body { overflow: auto; }
-    .stage { height: auto; min-height: 100vh; min-height: 100dvh; padding: 16px 24px 22px; }
-    .panel { grid-template-columns: 1fr; gap: 20px; }
-    .main { min-height: auto; }
-    .page { overflow: visible; }
-    .page--song { overflow: visible; }
-    .tracks { flex: none; max-height: 46vh; }
-    .context { overflow: visible; }
-    .ban { max-height: 300px; }
-    .stage[data-step="1"].show-ban .context .ban { max-height: 300px; }
+    .stage { height: 100vh; height: 100dvh; min-height: 0; padding: 14px 18px 16px; }
+    .panel { grid-template-columns: 1fr; gap: 0; }
+    .main { min-height: 0; }
+    .page { overflow: hidden; padding: 0; gap: 14px; }
+    .page--object { justify-content: flex-start; padding-top: 0; padding-bottom: 0; }
+    .page--song { overflow: hidden; }
+    .page-head { gap: 6px; }
+    .lede { display: none; }
+    .tracks { flex: 1; max-height: none; min-height: 0; overscroll-behavior: contain; }
+    .context { display: none; }
+    .mob-only { display: inline-flex; }
+    .stage.show-ban .context {
+      display: flex;
+      position: fixed;
+      inset: 0;
+      z-index: 25;
+      padding: 16px;
+      background: rgba(244, 241, 234, .9);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+    }
+    .stage.show-ban .context .ctx,
+    .stage.show-ban .context .receipt { display: none; }
+    .stage.show-ban .context .ban {
+      display: flex;
+      flex: 1;
+      width: min(560px, 100%);
+      max-height: 100%;
+      margin: auto;
+    }
+    .ban { max-height: none; }
+    .ban__list { overscroll-behavior: contain; }
     .receipt { max-width: none; }
     .identity { display: none; }
     .ban__head { cursor: pointer; }
@@ -1797,6 +1833,49 @@
   @media (max-height: 660px) {
     .topbar { display: none; }
     .utility { margin: 0 0 6px; min-height: 24px; }
+    .lede { display: none; }
+    .tag-preview { display: none; }
+    /* 矮屏也必须一屏放下，只有歌曲列表可以滚动。 */
+    .page--object { gap: 6px; }
+    .page--object .field__label { margin-bottom: 8px; }
+    .page--object .field__input { max-height: 3.4em; }
+  }
+  /* 手机横屏等极矮视口：整体压缩，避免出现整页滚动。 */
+  @media (max-height: 480px) {
+    .page-head { gap: 3px; }
+    .page-head h1 { font-size: 20px; }
+    .eyebrow { font-size: 10px; }
+    .page--object { gap: 4px; }
+    .page--object .field__label { margin-bottom: 2px; }
+    .page--object .field__input {
+      min-height: 1.9em;
+      max-height: 2.6em;
+      padding-bottom: 4px;
+      font-size: 22px;
+    }
+    .chips { gap: 5px; }
+    .chip { padding: 4px 9px; font-size: 11px; }
+    .page--wish { gap: 6px; min-height: 0; }
+    .wish-main { flex: 1; min-height: 0; gap: 10px; }
+    .wish-main > .field { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+    .wish__input { flex: 1; min-height: 0; font-size: 15px; }
+    .wizard-foot {
+      min-height: 0;
+      margin-top: 8px;
+      padding: 8px 0 0;
+      gap: 8px;
+    }
+    .foot-hint { display: none; }
+    .btn { min-height: 36px; padding: 6px 14px; }
+    .success-card { padding: 18px 8px 8px; }
+    .success-card h2 { font-size: 20px; }
+    .success-ring { display: none; }
+  }
+  @media (max-height: 340px) {
+    .stage { padding-top: 6px; padding-bottom: 6px; }
+    .page--object .chips, .wish__meta { display: none; }
+    .page--object { gap: 2px; }
+    .success-card { padding: 4px; }
   }
   @media (max-width: 600px) and (max-height: 660px) {
     .mobile-nav { display: none; }
@@ -1851,6 +1930,7 @@
       <span class="pill" id="phasePill">连接中</span>
       <div class="utility__actions">
         <button class="ghost" id="noticeBtn" type="button">通知<span class="notice-badge hidden" id="noticeBadge">0</span></button>
+        <button class="ghost mob-only" id="mobileBanBtn" type="button">黑名单</button>
         <button class="ghost" id="playlistBtn" type="button">今日歌单</button>
         <button class="ghost ghost--exit" id="exitBtn" type="button" aria-label="退出点歌，返回校园广播">退出</button>
       </div>
@@ -1904,10 +1984,10 @@
             <circle cx="11" cy="11" r="6.5"></circle>
             <path d="M16 16l4.5 4.5"></path>
           </svg>
-          <input type="search" id="searchInput" maxlength="30" placeholder="搜索歌名，例如：晴天" autocomplete="off">
+          <input type="search" id="searchInput" maxlength="30" placeholder="搜索歌名或歌手，例如：晴天" autocomplete="off" aria-label="搜索歌名或歌手">
           <kbd>⌘K</kbd>
         </div>
-        <div class="result-meta">
+        <div class="result-meta" role="status" aria-live="polite">
           <span id="searchHint">输入关键词开始搜索</span>
           <span id="searchCount"></span>
         </div>
@@ -2016,7 +2096,7 @@
           <ul class="ban__list" id="blacklistList">
             <li class="ban__empty">暂无黑名单</li>
           </ul>
-          <footer class="ban__foot">只读 · 由广播站维护</footer>
+          <footer class="ban__foot"><span>只读 · 由广播站维护</span><button class="ghost mob-only" id="banClose" type="button">关闭</button></footer>
         </div>
       </aside>
 
@@ -2090,7 +2170,7 @@
   'use strict';
 
   var PAGE_VERSION = 'v2';
-  const TRUSTED_HASHES = { v2: 'd63c144b53b7f6a96dd423f7bc906729e8df56f5b7e318bbcdb1f5fec33b7dbb' };
+  const TRUSTED_HASHES = { v2: '7fd27ce31a37c6f453949c2b6f13cdac46dd04c21c9aa09acaa2ff575522cbc3' };
 
   var state = {
     devMode: false,
@@ -2136,7 +2216,7 @@
       'toast', 'noticeBtn',
       'noticeBadge', 'noticeBanner', 'noticeBannerTitle', 'noticeModal', 'noticeClose', 'noticeBody',
       'stage', 'stepCounter', 'blessChips', 'blessRing', 'blessRingText', 'receiptWish',
-      'contextAside', 'mobileStepName', 'banPanel', 'banToggle', 'banEntryBtn',
+      'contextAside', 'mobileStepName', 'banPanel', 'banToggle', 'banEntryBtn', 'mobileBanBtn', 'banClose',
       'ctxPhase', 'ctxRemaining', 'ctxDeadline', 'ctxBanCount', 'exitBtn'
     ].forEach(function (id) { els[id] = $(id); });
   }
@@ -2464,7 +2544,7 @@
         '</div>' +
         '<button class="pl-like" type="button" data-like="' + id + '" aria-pressed="' + (item.liked ? 'true' : 'false') + '"' +
           (id ? '' : ' disabled') + ' aria-label="爱听">' +
-          '<span class="pl-like__icon" aria-hidden="true">♪</span>' +
+          '<span class="pl-like__icon" aria-hidden="true">♥</span><span>爱听</span>' +
           '<span class="pl-like__count">' + (Number(item.likeCount) || 0) + '</span>' +
         '</button>' +
       '</li>';
@@ -2617,7 +2697,11 @@
 
     renderContext();
     sweep();
-    if (step === 2) setTimeout(function () { if (els.searchInput) els.searchInput.focus(); }, 60);
+    if (step === 2) setTimeout(function () {
+      // 触屏设备不自动聚焦搜索框，避免切到第二步就弹出软键盘、顶起布局。
+      var fine = !window.matchMedia || window.matchMedia('(pointer: fine)').matches;
+      if (fine && els.searchInput) els.searchInput.focus();
+    }, 60);
   }
 
   function updateBlessingUI() {
@@ -2723,7 +2807,7 @@
       var data = await plainFetch('/api/blacklist/public');
       state.blacklist = Array.isArray(data.items) ? data.items : [];
       renderBlacklist();
-      renderSearchResults();
+      if (state.searchResults) renderSearchResults();
     } catch (e) {
       state.blacklist = [];
       renderBlacklist();
@@ -2735,7 +2819,7 @@
     var items = state.searchResults;
     els.searchCount.textContent = items.length ? items.length + ' 条结果' : '';
     if (!items.length) {
-      els.songList.innerHTML = '<div class="empty">没有找到歌曲，换个关键词试试</div>';
+      els.songList.innerHTML = '<div class="empty">没有找到歌曲，试试歌手名或其他关键词</div>';
       return;
     }
     els.songList.innerHTML = items.map(function (song, index) {
@@ -2777,6 +2861,12 @@
     els.selectedCard.classList.add('show');
     els.nextBtn.disabled = false;
     updateTrackStates();
+    var selectedRow = els.songList.querySelector('.song-row[data-state="active"]');
+    if (selectedRow) {
+      selectedRow.classList.remove('selection-pop');
+      void selectedRow.offsetWidth;
+      selectedRow.classList.add('selection-pop');
+    }
   }
 
   function clearSelected() {
@@ -2788,14 +2878,15 @@
 
   async function doSearch() {
     var q = els.searchInput.value.trim();
+    var seq = ++searchSeq;
     if (!q) {
+      state.searching = false;
       state.searchResults = [];
       els.searchHint.textContent = '输入关键词开始搜索';
       els.searchCount.textContent = '';
       els.songList.innerHTML = '<div class="empty">搜索后在这里选择歌曲</div>';
       return;
     }
-    var seq = ++searchSeq;
     state.searching = true;
     els.searchHint.innerHTML = '<span class="spinner"></span>正在搜索';
     try {
@@ -2803,13 +2894,15 @@
       if (seq !== searchSeq) return;
       var items = Array.isArray(data.items) ? data.items : (Array.isArray(data.songs) ? data.songs : []);
       state.searchResults = items;
-      els.searchHint.textContent = '来源：' + (data.platform || (items[0] && items[0].platform) || '音乐源');
+      els.searchHint.textContent = data.errors && data.errors.length ? '部分音乐源不可用，展示可用结果' : '来源：' + (data.platform || (items[0] && items[0].platform) || '音乐源');
       renderSearchResults();
     } catch (e) {
       if (seq !== searchSeq) return;
       state.searchResults = [];
       els.searchHint.textContent = '搜索失败';
-      els.songList.innerHTML = '<div class="empty">' + escapeHtml(e.message || '搜索失败') + '</div>';
+      els.searchCount.textContent = '';
+      els.songList.innerHTML = '<div class="empty">' + escapeHtml(e.message || '搜索服务暂不可用') + ' <button type="button" class="btn small" id="searchRetry">重试</button></div>';
+      document.getElementById('searchRetry').onclick = doSearch;
     } finally {
       if (seq === searchSeq) state.searching = false;
     }
@@ -2817,6 +2910,7 @@
 
   function scheduleSearch() {
     clearTimeout(searchTimer);
+    searchSeq++;
     searchTimer = setTimeout(doSearch, 380);
   }
 
@@ -3198,8 +3292,13 @@
   function onFxPointerDown(event) {
     if (!fx.enabled || fx.pointer) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (event.pointerType === 'touch' && event.isPrimary === false) return;
+    var editing = event.pointerType === 'touch' && event.target && event.target.closest
+      ? event.target.closest('input,textarea,select,[contenteditable="true"]')
+      : null;
     fx.pointer = {
       id: event.pointerId,
+      pointerType: event.pointerType || 'mouse',
       sx: event.clientX,
       sy: event.clientY,
       x: event.clientX,
@@ -3207,6 +3306,8 @@
       startedAt: Date.now(),
       pressure: Math.max(0.25, Number(event.pressure) || 0.45),
       moved: false, distance: 0,
+      allowDraw: !editing,
+      draw: !editing,
       stroke: null,
       lastMoveAt: performance.now()
     };
@@ -3215,17 +3316,63 @@
   function onFxPointerMove(event) {
     var p = fx.pointer;
     if (!p || event.pointerId !== p.id) return;
-    if (!p.moved && Math.hypot(event.clientX - p.sx, event.clientY - p.sy) > 9) {
+    if (!p.moved) {
+      var dx = event.clientX - p.sx;
+      var dy = event.clientY - p.sy;
+      if (Math.hypot(dx, dy) <= 9) return;
       p.moved = true;
-      p.stroke = startStroke(p.sx, p.sy);
+      p.draw = p.allowDraw;
+      if (p.draw) p.stroke = startStroke(p.sx, p.sy);
     }
     if (!p.moved) return;
-    if (!p.stroke) p.stroke = startStroke(p.x, p.y);
-    if (event.cancelable) event.preventDefault();
-    addStrokePoint(event.clientX, event.clientY);
     p.x = event.clientX;
     p.y = event.clientY;
+    if (p.pointerType === 'touch' && !p.draw) return;
+    if (!p.stroke) p.stroke = startStroke(p.sx, p.sy);
+    if (event.cancelable) event.preventDefault();
+    addStrokePoint(event.clientX, event.clientY);
   }
+
+  // 触摸事件在浏览器接管 pointer 滚动后仍可使用；仅非滚动区域阻止默认拖动。
+  function fxScrollOrControl(target) {
+    for (var el = target; el && el !== document.body; el = el.parentElement) {
+      if (el.matches('input,textarea,select,button,a,[contenteditable]:not([contenteditable="false"]),.tracks,.playlist-list,.ban__list,.modal-body')) return true;
+      var style = getComputedStyle(el);
+      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) return true;
+      if (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) return true;
+    }
+    return false;
+  }
+
+  function fxTouchEvent(event, touch, type) {
+    return { type: type, pointerId: touch.identifier, pointerType: 'touch', isPrimary: true,
+      target: event.target, clientX: touch.clientX, clientY: touch.clientY,
+      pressure: touch.force, cancelable: event.cancelable,
+      preventDefault: function () { event.preventDefault(); } };
+  }
+  function onFxTouchStart(event) {
+    if (event.touches.length !== 1 || fxScrollOrControl(event.target)) return;
+    onFxPointerDown(fxTouchEvent(event, event.changedTouches[0], 'pointerdown'));
+  }
+  function onFxTouchMove(event) {
+    if (!fx.pointer || fx.pointer.pointerType !== 'touch') return;
+    if (event.touches.length !== 1) { onFxTouchCancel(event); return; }
+    for (var i = 0; i < event.changedTouches.length; i++) {
+      if (event.changedTouches[i].identifier === fx.pointer.id) onFxPointerMove(fxTouchEvent(event, event.changedTouches[i], 'pointermove'));
+    }
+  }
+  function onFxTouchEnd(event) {
+    if (!fx.pointer || fx.pointer.pointerType !== 'touch') return;
+    for (var i = 0; i < event.changedTouches.length; i++) {
+      if (event.changedTouches[i].identifier === fx.pointer.id) onFxPointerUp(fxTouchEvent(event, event.changedTouches[i], 'pointerup'));
+    }
+  }
+  function onFxTouchCancel(event) {
+    if (fx.pointer && fx.pointer.pointerType === 'touch') onFxPointerUp({ type: 'pointercancel', pointerId: fx.pointer.id });
+  }
+  function onFxNonTouchDown(event) { if (event.pointerType !== 'touch') onFxPointerDown(event); }
+  function onFxNonTouchMove(event) { if (event.pointerType !== 'touch') onFxPointerMove(event); }
+  function onFxNonTouchUp(event) { if (event.pointerType !== 'touch') onFxPointerUp(event); }
 
   function onFxPointerUp(event) {
     var p = fx.pointer;
@@ -3237,10 +3384,6 @@
     } else if (event.type !== 'pointercancel' && !p.moved) {
       clickBurst(p.sx, p.sy, Math.min(1.5,p.pressure+held/1000), held);
     }
-  }
-
-  function preventFxScroll(event) {
-    if (fx.pointer && fx.pointer.moved && event.cancelable) event.preventDefault();
   }
 
   function setPerfLite() {
@@ -3270,11 +3413,14 @@
   function removeFxListeners() {
     document.documentElement.classList.remove('fx-on');
     window.removeEventListener('resize', fxResize);
-    window.removeEventListener('pointerdown', onFxPointerDown);
-    window.removeEventListener('pointermove', onFxPointerMove);
-    window.removeEventListener('pointerup', onFxPointerUp);
-    window.removeEventListener('pointercancel', onFxPointerUp);
-    document.removeEventListener('touchmove', preventFxScroll);
+    window.removeEventListener('pointerdown', onFxNonTouchDown);
+    window.removeEventListener('pointermove', onFxNonTouchMove);
+    window.removeEventListener('pointerup', onFxNonTouchUp);
+    window.removeEventListener('pointercancel', onFxNonTouchUp);
+    window.removeEventListener('touchstart', onFxTouchStart);
+    window.removeEventListener('touchmove', onFxTouchMove);
+    window.removeEventListener('touchend', onFxTouchEnd);
+    window.removeEventListener('touchcancel', onFxTouchCancel);
   }
 
   function toggleEffect(enabled) {
@@ -3289,11 +3435,14 @@
       document.documentElement.classList.add('fx-on');
       fxResize();
       window.addEventListener('resize', fxResize);
-      window.addEventListener('pointerdown', onFxPointerDown, { passive: true });
-      window.addEventListener('pointermove', onFxPointerMove, { passive: false });
-      window.addEventListener('pointerup', onFxPointerUp, { passive: true });
-      window.addEventListener('pointercancel', onFxPointerUp, { passive: true });
-      document.addEventListener('touchmove', preventFxScroll, { passive: false });
+      window.addEventListener('pointerdown', onFxNonTouchDown, { passive: true });
+      window.addEventListener('pointermove', onFxNonTouchMove, { passive: false });
+      window.addEventListener('pointerup', onFxNonTouchUp, { passive: true });
+      window.addEventListener('pointercancel', onFxNonTouchUp, { passive: true });
+      window.addEventListener('touchstart', onFxTouchStart, { passive: true });
+      window.addEventListener('touchmove', onFxTouchMove, { passive: false });
+      window.addEventListener('touchend', onFxTouchEnd, { passive: true });
+      window.addEventListener('touchcancel', onFxTouchCancel, { passive: true });
       return true;
     }
     if (!fx.enabled && !fx.raf) return false;
@@ -3360,6 +3509,14 @@
     els.clearSelected.addEventListener('click', clearSelected);
     els.blacklistSearch.addEventListener('input', renderBlacklist);
 
+    function closeBanOverlay() {
+      els.stage.classList.remove('show-ban');
+      if (els.banPanel) els.banPanel.classList.remove('open');
+      if (els.banToggle) els.banToggle.setAttribute('aria-expanded', 'false');
+      var em = els.banEntryBtn && els.banEntryBtn.querySelector('em');
+      if (em) em.textContent = '查看';
+    }
+
     if (els.banToggle) {
       els.banToggle.addEventListener('click', function () {
         if (window.matchMedia && window.matchMedia('(min-width: 901px)').matches) return;
@@ -3376,6 +3533,19 @@
         if (els.banPanel) els.banPanel.classList.toggle('open', show);
         if (els.banToggle) els.banToggle.setAttribute('aria-expanded', show ? 'true' : 'false');
         if (show) sweep();
+      });
+    }
+
+    if (els.mobileBanBtn) {
+      els.mobileBanBtn.addEventListener('click', function () {
+        if (els.banEntryBtn) els.banEntryBtn.click();
+      });
+    }
+
+    if (els.banClose) els.banClose.addEventListener('click', closeBanOverlay);
+    if (els.contextAside) {
+      els.contextAside.addEventListener('click', function (event) {
+        if (event.target === els.contextAside) closeBanOverlay();
       });
     }
 
@@ -3461,11 +3631,14 @@
     });
   }
 
+  var statusLoading = false;
   async function refreshStatus() {
+    if (statusLoading) return;
+    statusLoading = true;
     try {
       var status = await api('/api/status');
       state.status = status;
-      toggleEffect(status.touchEffects !== false);
+      toggleEffect(status.touchEffects === true);
       state.remaining = typeof status.remainingToday === 'number' ? status.remainingToday : state.remaining;
       setPhase(status.phase);
       renderPhase();
@@ -3475,7 +3648,17 @@
       }
     } catch (e) {
       showToast(e.message || '状态读取失败', true);
+    } finally {
+      statusLoading = false;
     }
+  }
+
+  function scheduleStatusRefresh() {
+    var delay = document.hidden ? 120000 : 30000;
+    setTimeout(async function () {
+      if (!document.hidden && state.sessionReady && !state.submitting) await refreshStatus();
+      scheduleStatusRefresh();
+    }, delay + Math.random() * 5000);
   }
 
   async function boot() {
@@ -3493,7 +3676,7 @@
 
     try {
       var status = await plainFetch('/api/status');
-      toggleEffect(status.touchEffects !== false);
+      toggleEffect(status.touchEffects === true);
       state.devMode = Boolean(status.devMode);
       setPhase(status.phase);
 
@@ -3513,9 +3696,10 @@
       state.sessionReady = true;
 
       await refreshStatus();
-      setInterval(function () {
-        if (state.sessionReady && !state.submitting) refreshStatus();
-      }, 30000);
+      scheduleStatusRefresh();
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && state.sessionReady && !state.submitting) refreshStatus();
+      });
       await loadBlacklist();
       await loadNotices();
       setStep(1);

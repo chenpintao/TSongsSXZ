@@ -560,6 +560,12 @@ function setAdminAuth({ salt, verifierEnc, iterations }) {
 
 function enqueueDownload(task) {
   const key = sha256(`${task.platform}|${task.sourceSongId}|${task.sessionDate}|${task.submissionId || 0}`).toString('hex');
+  // 同一首歌在同一天已经下载成功时不再重复入队，避免“取消拉黑/重新抽歌”后
+  // 队列里残留一条 success 又插入一条 waiting，列表看起来像重复下载。
+  const existing = db.prepare(`SELECT id FROM download_tasks
+    WHERE task_key=? AND removed=0 AND status IN ('waiting','downloading','success')
+    ORDER BY id DESC LIMIT 1`).get(key);
+  if (existing) return { added: false, id: Number(existing.id) };
   const result = db.prepare(`INSERT OR IGNORE INTO download_tasks
     (task_key,session_date,submission_id,song_name,singer,platform,source_song_id,extra,status,created_at,updated_at,requested_by)
     VALUES(?,?,?,?,?,?,?,?,'waiting',?,?,?)`).run(

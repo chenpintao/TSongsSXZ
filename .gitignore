@@ -6,3 +6,4 @@ data/
 *.log
 .DS_Store
 dist/
+bin/tsongs-managed-music*

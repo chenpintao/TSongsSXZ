@@ -22,7 +22,7 @@ npm.cmd start
 点歌端为 `http://127.0.0.1:3000/song.html`，管理端为 `http://127.0.0.1:3000/admin.html`。
 Windows 也可使用 `start.bat` / `start-dev.bat`；服务启动后可打开 `web/song.html` 或 `web/admin.html`。
 
-Windows x64 部署包可使用 `powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1` 生成在 `dist/`；需要 npm、已初始化的子模块和 Go（也可用 `GO_EXE` 指向 Go 可执行文件）。包内含生产依赖与编译后的音乐服务，但不含 Node.js、本地数据或凭据；具体部署要求见包内 `DEPLOY-WINDOWS.md`。
+Windows x64 部署包可使用 `powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1` 生成在 `dist/`；需要 npm、已初始化的音乐服务源码、Go 和源码内的 vendor 依赖（也可用 `GO_EXE` 指向 Go 可执行文件）。包内含生产依赖、音乐服务源码与编译后的托管服务，但不含 Node.js、Go 编译器、本地数据或凭据；具体部署要求见包内 `DEPLOY-WINDOWS.md`。
 
 初次初始化的管理密码默认是 `admin123`，也可通过 `ADMIN_PASSWORD` 设置。数据库创建后，修改密码请使用管理端的安全设置；重新设置环境变量不会覆盖已有认证记录。
 开发模式提供模拟身份，仅供本地测试；部署时关闭 `DEV_MODE` 并配置 WebView 身份桥接。
@@ -70,7 +70,9 @@ Windows x64 部署包可使用 `powershell -ExecutionPolicy Bypass -File scripts
 ZIP 包含音频、`manifest.json`、`playlist.m3u`、`songs.csv`；失败时另附 `errors.json`。
 本实现借鉴 go-music-dl 的队列和下载流程，不将第三方服务配置等同于完整协议兼容认证。
 
-可选使用 Git 子模块 `server/go-music-api`（[上游项目](https://github.com/guohuiyuan/go-music-api)，AGPL-3.0 许可）作为搜索和下载上游。克隆本项目后运行 `git submodule update --init --recursive`，安装 Go 1.25+ 后运行 `npm run start:music`，同时启动 TSongs 和音乐服务。也可设置 `GO_MUSIC_API_BIN` 指向已编译的 go-music-api 可执行文件。或者参照子模块文档单独启动服务，并在启动 TSongs 前设置 `GO_MUSIC_API_BASE_URL=http://127.0.0.1:8080`。TSongs 现有平台选择、预检和下载队列会使用其搜索与流接口；未设置时维持原有行为。上游的 Cookie 独立配置，不会自动同步 TSongs 管理端凭据。上游默认监听所有网卡的 8080 端口，且提供 Cookie 管理接口，应通过防火墙或容器端口绑定限制访问，勿暴露到不可信网络；可用性受平台权限和资源限制。
+本机托管使用 `server/go-music-api`（[上游项目](https://github.com/guohuiyuan/go-music-api)，AGPL-3.0）及其本地补丁。使用 Go 1.25+ 执行 `npm.cmd run build:music`（可用 `GO_BIN` 指向编译器），然后在管理页音乐源中启用。若 `vendor/modules.txt` 存在，构建使用项目内依赖；依赖和 `go.mod`/`go.sum` 更改后在该目录执行 `go mod vendor` 更新，确认后一起保留。源码作为普通目录纳入 TSongs，独立检查上游更新，合并时保留本地补丁并更新 `TSR-BASE.json`。详见 `MUSIC-INTEGRATION.md`。
+
+托管进程使用随机令牌并只监听本机，Cookie 保存在 `data/go-music-api/cookies.json`，不是数据库加密字段；必须使用操作系统权限保护。音源可用性取决于平台和账号。Go 编译器不在部署包内；现有 Windows 安装位于 `%LOCALAPPDATA%\TSongsGo-1.27.4`，可设置 `GO_BIN` 指向其中 `go\bin\go.exe`。如需迁移到其他机器，须另行安装匹配平台的 Go。
 
 ## 公告
 
@@ -92,9 +94,7 @@ API 信封使用会话 token 和身份 id 派生密钥，JSON 按大小选择 gz
 npm.cmd run build:page
 ```
 
-构建读取 `views/song.html`，生成规范化 SHA-256，写入 v2 可信表及数据库活动页面，再更新 `web/song.html` 的完整页面哈希。
-入口的校验组件由构建内嵌，不在验证页面前从 HTTP 下载执行。修改页面或校验组件后重新构建，并分发新的入口。
-哈希白名单不会自动信任未知页面；管理端上传热更新页面后仍需同步可信入口。
+入口使用共享 PAGE_KEY 校验服务端提供的版本与页面哈希签名，再校验页面内容；页面哈希不写死在入口中。密钥或入口校验逻辑改变时才需重新分发对应入口；热更新页面需通过管理端发布并保持两端密钥一致。
 浏览器代码面向 Chrome 99/WebView，实际设备兼容性仍需部署前验证。
 
 ## 服务更新

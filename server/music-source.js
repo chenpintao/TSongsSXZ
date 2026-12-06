@@ -9,6 +9,7 @@
  */
 
 const direct = require('./music-direct');
+const managed = require('./managed-music');
 const { getConfig } = require('./db');
 const { normalizeText } = require('./risk');
 
@@ -48,11 +49,13 @@ function safeId(id) {
 
 async function search(src, kw, fetcher = fetch) {
   let rows;
-  if (process.env.GO_MUSIC_API_BASE_URL) {
-    const url = new URL(`${process.env.GO_MUSIC_API_BASE_URL.replace(/\/+$/, '')}/api/v1/music/search`);
+  const local = managed.connection();
+  if (getConfig().managedMusicEnabled && !local) throw new Error('托管音乐服务未运行');
+  if (local || process.env.GO_MUSIC_API_BASE_URL) {
+    const url = new URL(`${(local?.base || process.env.GO_MUSIC_API_BASE_URL).replace(/\/+$/, '')}/api/v1/music/search`);
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid music API protocol');
     url.search = new URLSearchParams({ q: kw, type: 'song', sources: src });
-    const response = await fetcher(url, { signal: timeoutSignal(undefined, 30000), redirect: 'error' });
+    const response = await fetcher(url, { headers: local ? { Authorization: `Bearer ${local.token}` } : {}, signal: timeoutSignal(undefined, 30000), redirect: 'error' });
     if (!response.ok) throw new Error('Search request failed');
     const data = await response.json();
     if (data.code !== 200 || !data.data || (data.data.songs != null && !Array.isArray(data.data.songs))) throw new Error('Invalid search response');
@@ -152,10 +155,12 @@ async function openFromMusicDl(src, id, { range = '', fetcher = fetch, signal } 
 }
 
 async function openFromGoMusicApi(src, id, { range = '', fetcher = fetch, signal } = {}) {
-  const url = new URL(`${process.env.GO_MUSIC_API_BASE_URL.replace(/\/+$/, '')}/api/v1/music/stream`);
+  const local = managed.connection();
+  const url = new URL(`${(local?.base || process.env.GO_MUSIC_API_BASE_URL).replace(/\/+$/, '')}/api/v1/music/stream`);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid music API protocol');
-  url.search = new URLSearchParams({ source: src, id: String(id) });
-  const headers = range ? { Range: range } : {};
+  const quality = getConfig().audioQuality;
+  url.search = new URLSearchParams({ source: src, id: String(id), ...(quality && quality !== 'auto' ? { quality } : {}) });
+  const headers = { ...(range ? { Range: range } : {}), ...(local ? { Authorization: `Bearer ${local.token}` } : {}) };
   const response = await fetcher(url, { headers, redirect: 'error', signal: timeoutSignal(signal, 30000) });
   try {
     return { response, ...validateAudioResponse(response) };
@@ -174,7 +179,8 @@ async function openAudio(src, id, opts = {}) {
   const fetcher = opts.fetcher || fetch;
   const errors = [];
   const providers = [];
-  if (process.env.GO_MUSIC_API_BASE_URL) providers.push(() => openFromGoMusicApi(src, id, { ...opts, fetcher }));
+  if (getConfig().managedMusicEnabled && !managed.connection()) throw new Error('托管音乐服务未运行');
+  if (managed.connection() || process.env.GO_MUSIC_API_BASE_URL) providers.push(() => openFromGoMusicApi(src, id, { ...opts, fetcher }));
   else if (process.env.MUSIC_API_BASE_URL) providers.push(() => openFromProxy(src, id, { ...opts, fetcher }));
   else providers.push(() => openFromMeting(src, id, { ...opts, fetcher }));
   if (getConfig().musicDlBaseUrl) providers.push(() => openFromMusicDl(src, id, { ...opts, fetcher }));

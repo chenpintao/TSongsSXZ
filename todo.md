@@ -51,7 +51,7 @@
 
 ## 已完成 · 构建与验证
 
-- [x] `npm.cmd test`：29 passed / 0 failed
+- [x] `npm.cmd test`：41 passed / 0 failed
 - [x] `npm.cmd run build:page`
 - [x] `web/song.html` 改为 `PAGE_KEY` + 版本号 HMAC 动态验签，不再写死页面哈希
 - [x] 临时数据库启动服务：`/song.html`、`/admin.html`、`/api/status`、`/api/results` 均 200

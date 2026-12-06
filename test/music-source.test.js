@@ -3,8 +3,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const music = require('../server/music-source');
+const direct = require('../server/music-direct');
 
 process.env.MUSIC_API_BASE_URL = 'http://127.0.0.1:8000/__nova__/api/music';
+
+test('KuGou direct search uses the working HTTPS endpoint and maps results', async () => {
+  const items = await direct.search('kugou', '晴天', async url => {
+    assert.equal(url.hostname, 'mobiles.kugou.com');
+    assert.equal(url.searchParams.get('keyword'), '晴天');
+    return Response.json({ data: { info: [{ hash: 'abc', songname: '晴天', singername: '歌手', album_name: '专辑', duration: 269 }] } });
+  });
+  assert.deepEqual(items, [{ id: 'abc', title: '晴天', artist: '歌手', album: '专辑', duration: 269 }]);
+});
 
 test('maps NovaCore search results and encodes the keyword', async () => {
   const items = await music.search('qq', '歌 & 曲', async url => {

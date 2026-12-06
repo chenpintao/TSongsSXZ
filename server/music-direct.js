@@ -39,7 +39,7 @@ async function search(src, kw, fetcher) {
     return (data.data.song.list || []).map(s => ({ id: s.mid, title: s.name || s.title, artist: artists(s.singer), album: s.album?.name || s.album?.title, duration: s.interval }));
   }
   if (src === 'kugou') {
-    const data = await json('https://mobilecdn.kugou.com/api/v3/search/song', { keyword: kw, page: 1, pagesize: limit, api_ver: 1, area_code: 1, plat: 2, version: 8990 }, fetcher, { 'User-Agent': 'IPhone-8990-searchSong' });
+    const data = await json('https://mobiles.kugou.com/api/v3/search/song', { keyword: kw, page: 1, pagesize: limit, api_ver: 1, area_code: 1, plat: 2, version: 8990 }, fetcher, { 'User-Agent': 'IPhone-8990-searchSong' });
     if (!data.data) throw new Error('KuGou search failed');
     return (data.data.info || []).map(s => ({ id: s.hash, title: s.songname || s.filename, artist: s.singername, album: s.album_name, duration: s.duration }));
   }

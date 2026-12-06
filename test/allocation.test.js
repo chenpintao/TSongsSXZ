@@ -33,6 +33,12 @@ test('合作歌手重复时跳过且补满不突破六首', () => {
   assert.ok(!(result.items.some(i => i.singer === '甲') && result.items.some(i => i.singer === '甲 & 乙')));
 });
 
+test('limit follows the configured daily song count', () => {
+  const rows = Array.from({ length: 9 }, (_, i) => row(i + 1, `限量${i}`, `限量歌手${i}`, '2026-12-10'));
+  const result = run(rows, { limit: 8 });
+  assert.equal(result.items.length, 8);
+});
+
 test('补抽沿用现有歌单，按年级补满且排除同歌和合作歌手', () => {
   const existing = [row(20, '已选', '甲 / 乙', '2026-12-10', '高一')];
   const rows = [row(1, '已选', '甲 / 乙', '2026-12-10', '高二'), row(2, '冲突', '乙', '2026-12-10', '高二'), row(3, '高一曲', '丙', '2026-12-10', '高一'), row(4, '高二曲', '丁', '2026-12-10', '高二')];
