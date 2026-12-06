@@ -566,6 +566,11 @@ table.data tbody tr:hover{background:#f7f8fa}
         </div>
 
         <div class="settings-section" id="set-update">
+          <div class="panel"><div class="panel-head"><h2>登录自启动</h2><span class="sub">WINDOWS USER</span></div><div class="panel-body">
+            <label class="check"><input type="checkbox" id="cfgAutostart" disabled> 当前 Windows 用户登录后启动后端</label>
+            <div class="hint" id="autostartStatus">正在读取状态…</div>
+            <div class="hint">仅当前运行后端的 Windows 用户登录后生效，并非开机系统服务。请保持项目路径不变；临时命令行环境变量不会自动继承。生产环境请另行配置必要的密钥和身份桥接。</div>
+          </div></div>
           <div class="panel"><div class="panel-head"><h2>自动更新</h2><span class="sub">GITHUB RELEASE · SILENT APPLY</span></div><div class="panel-body">
             <div class="grid-3">
               <div class="field"><label>启用更新检查</label><label class="check"><input type="checkbox" id="cfgUpdateEnabled"> 启用</label></div>
@@ -1338,6 +1343,7 @@ table.data tbody tr:hover{background:#f7f8fa}
       state.musicBackend = data.musicBackend || 'direct';
       renderConfig();
       loadManagedMusic();
+      loadAutostart();
       state.settingsLoaded = true;
       rememberSettings();
       if ($('set-notices').classList.contains('active')) loadNotices();
@@ -1345,6 +1351,24 @@ table.data tbody tr:hover{background:#f7f8fa}
       if ($('set-logs').classList.contains('active')) loadLogs();
     } catch (err) { toast(err.message, 'err'); }
   }
+
+  async function loadAutostart() {
+    var control = $('cfgAutostart');
+    control.disabled = true;
+    try {
+      var result = await api('/api/admin/autostart');
+      control.checked = !!result.status.enabled;
+      control.disabled = !result.status.supported || !!result.status.conflict;
+      $('autostartStatus').textContent = !result.status.supported ? '当前系统不支持此功能' : result.status.conflict ? '自启动项已被修改，请检查注册表' : (control.checked ? '已启用' : '已关闭');
+    } catch (err) { $('autostartStatus').textContent = '读取失败：' + err.message; }
+  }
+  $('cfgAutostart').addEventListener('change', async function () {
+    var control = this, enabled = control.checked;
+    control.disabled = true;
+    try { await api('/api/admin/autostart', { method: 'PUT', body: { enabled: enabled } }); toast(enabled ? '登录自启动已启用' : '登录自启动已关闭', 'ok'); }
+    catch (err) { toast(err.message, 'err'); }
+    await loadAutostart();
+  });
 
   async function loadManagedMusic() {
     try {

@@ -23,6 +23,7 @@ const downloader = require('./downloader');
 const updater = require('./updater');
 const notice = require('./notice');
 const managedMusic = require('./managed-music');
+const autostart = require('./autostart');
 const { qrImage } = require('./music-qr');
 
 const app = express();
@@ -974,6 +975,17 @@ function sanitizeConfigPatch(input, existing) {
 app.get('/api/admin/config', authAdmin, (req, res) => {
   const musicBackend = managedMusic.connection() ? 'managed' : (db.getConfig().managedMusicEnabled ? 'managed-offline' : (process.env.GO_MUSIC_API_BASE_URL ? 'go-music-api' : (process.env.MUSIC_API_BASE_URL ? 'music-api' : 'direct')));
   return reply(req, res, 200, { config: adminConfigView(db.getConfig()), platforms: MUSIC_PLATFORMS, musicBackend });
+});
+
+app.get('/api/admin/autostart', authAdmin, (req, res) => {
+  try { return reply(req, res, 200, { status: autostart.status() }); }
+  catch { return reply(req, res, 500, { error: '读取 Windows 自启动状态失败' }); }
+});
+
+app.put('/api/admin/autostart', authAdmin, (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') return reply(req, res, 400, { error: '自启动状态必须是布尔值' });
+  try { return reply(req, res, 200, { status: autostart.setEnabled(req.body.enabled) }); }
+  catch (err) { return reply(req, res, 500, { error: `设置自启动失败：${err.message}` }); }
 });
 
 app.get('/api/admin/music/service', authAdmin, async (req, res) => {

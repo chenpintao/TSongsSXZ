@@ -4,12 +4,21 @@ $go = if ($env:GO_EXE) { $env:GO_EXE } else { 'go' }
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("tsongs-package-" + [guid]::NewGuid().ToString('N'))
 $app = Join-Path $stage 'TSongsSXZ'
 $dist = Join-Path $root 'dist'
+$nodeDir = Join-Path $root 'dependencies/nodejs-win-x64'
+$node = Join-Path $nodeDir 'node.exe'
+if (-not (Test-Path -LiteralPath $node) -or -not (Test-Path -LiteralPath (Join-Path $nodeDir 'LICENSE'))) { throw 'Node.js x64 runtime or LICENSE missing in dependencies/nodejs-win-x64' }
+$nodeInfo = & $node -p "JSON.stringify({arch:process.arch,major:Number(process.versions.node.split('.')[0])})" | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $nodeInfo.arch -ne 'x64' -or $nodeInfo.major -lt 22) { throw 'Node.js runtime must be x64 and support node:sqlite (Node.js 22.5 or newer)' }
+& $node -e "require('node:sqlite')" 2>$null
+if ($LASTEXITCODE -ne 0) { throw 'Bundled Node.js lacks node:sqlite support' }
 $archive = Join-Path $dist ("TSongsSXZ-windows-x64-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.zip')
 New-Item -ItemType Directory -Path $app, $dist, (Join-Path $app 'bin') -Force | Out-Null
 try {
     foreach ($name in @('package.json', 'package-lock.json', 'README.md', 'start.bat', 'start-music.bat', 'views', 'web', 'scripts')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app -Recurse
     }
+    New-Item -ItemType Directory -Path (Join-Path $app 'dependencies') -Force | Out-Null
+    Copy-Item -LiteralPath $nodeDir -Destination (Join-Path $app 'dependencies') -Recurse
     New-Item -ItemType Directory -Path (Join-Path $app 'server') | Out-Null
     Get-ChildItem -LiteralPath (Join-Path $root 'server') -File -Filter '*.js' | Copy-Item -Destination (Join-Path $app 'server')
     $submodule = Join-Path $app 'server/go-music-api'

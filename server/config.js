@@ -4,7 +4,8 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const ROOT = path.resolve(__dirname, '..');
-const DATA_DIR = path.join(ROOT, 'data');
+// 安装为系统服务时可将运行数据放在安装目录之外，卸载或升级时保留。
+const DATA_DIR = process.env.TSONGS_DATA_DIR ? path.resolve(process.env.TSONGS_DATA_DIR) : path.join(ROOT, 'data');
 const WEB_DIR = path.join(ROOT, 'views');
 const DB_PATH = process.env.TSONGS_DB || path.join(DATA_DIR, 'tsongs.db');
 

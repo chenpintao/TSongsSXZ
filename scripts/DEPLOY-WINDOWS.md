@@ -1,6 +1,6 @@
 # Windows x64 部署
 
-安装 Node.js 24（需支持 node:sqlite），解压后运行 `start.bat` 或 `npm.cmd start`，然后在管理页音乐源中启用本机托管服务。包内已包含 Node 生产依赖和 Windows x64 版托管音乐服务，运行时无需 Go。调试或重新编译需另装 Go 1.25+，可使用包内 vendor 离线构建。
+解压后运行 `start.bat`，然后在管理页音乐源中启用本机托管服务。包内包含 Windows x64 Node.js 运行时、Node 生产依赖和 Windows x64 版托管音乐服务，运行时无需安装 Node.js 或 Go。调试或重新编译需另装 Go 1.25+，可使用包内 vendor 离线构建。此包是 ZIP 部署包，不是 Windows 服务安装程序。
 
 访问 http://127.0.0.1:3000/song.html 和 http://127.0.0.1:3000/admin.html。初始管理密码默认为 `admin123`，部署前通过环境变量 `ADMIN_PASSWORD` 设置；同时设置独立随机的 `IDENTITY_SECRET` 和 `SESSION_SECRET`，并按 README 配置身份桥接。勿在生产环境启用 DEV_MODE。
 

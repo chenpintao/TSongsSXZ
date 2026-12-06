@@ -7,3 +7,4 @@ data/
 .DS_Store
 dist/
 bin/tsongs-managed-music*
+dependencies/nodejs-win-x64/node.exe
