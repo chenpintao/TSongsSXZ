@@ -11,7 +11,7 @@
 
 const { encrypt, hashUid } = require('./secure');
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 function tableExists(db, name) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
@@ -57,6 +57,7 @@ function createFresh(db) {
       download_ok INTEGER,
       download_error TEXT NOT NULL DEFAULT '',
       risk_note TEXT NOT NULL DEFAULT '',
+      grade TEXT NOT NULL DEFAULT '',
       admin_removed INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_submissions_date ON submissions(session_date);
@@ -293,6 +294,7 @@ function addColumnIfMissing(db, table, name, definition) {
 }
 
 function migrateMisc(db) {
+  addColumnIfMissing(db, 'submissions', 'grade', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(db, 'logs', 'ua', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(db, 'logs', 'prev_hash', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(db, 'logs', 'hash', "TEXT NOT NULL DEFAULT ''");

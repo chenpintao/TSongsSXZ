@@ -21,3 +21,8 @@ test('sensitive scalar and per-source configuration round trip', () => {
   assert.equal(cfg.musicDlToken, 'local-test-token');
   assert.equal(cfg.sources.qq.cookie, 'local-test-cookie');
 });
+test('blacklist matches normalized singer and title together', () => {
+  db.addBlacklist('甲', '同名！');
+  assert.equal(db.isBlacklisted('甲', '同名'), true);
+  assert.equal(db.isBlacklisted('乙', '同名！'), false);
+});

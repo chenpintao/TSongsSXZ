@@ -20,12 +20,13 @@ const { DATA_DIR } = require('./config');
 const {
   getConfig, claimDownload, updateDownload, updateDownloadSource, enqueueDownload,
   listSelections, addDownloadRecord, updateSubmission, retryDownload, cancelDownload,
-  listDownloadRecords,
+  listDownloadRecords, listSessionDownloads,
 } = require('./db');
 const remote = require('./music-source');
 const { createZip } = require('./zip');
 
 const running = new Map();
+const resyncAfterCancel = new Map();
 let active = 0;
 let kickTimer = null;
 
@@ -194,6 +195,7 @@ async function processTask(task) {
             onProgress: (bytes, total) => updateDownload(current.id, { bytes, totalBytes: total || 0 }),
           },
         );
+        if (controller.signal.aborted) throw new Error('已取消');
         updateDownload(current.id, { status: 'success', path: result.path, bytes: result.bytes, totalBytes: result.bytes, finishedAt: Date.now(), error: '' });
         if (current.submissionId) {
           updateSubmission(current.submissionId, { downloadOk: true, downloadError: '' });
@@ -229,6 +231,11 @@ async function processTask(task) {
     }
   } finally {
     running.delete(task.id);
+    if (resyncAfterCancel.has(task.id)) {
+      const date = resyncAfterCancel.get(task.id);
+      resyncAfterCancel.delete(task.id);
+      syncSession(date);
+    }
   }
 }
 
@@ -257,7 +264,7 @@ function enqueueSongs(songs, { sessionDate, submissionId = null, requestedBy = '
   for (const song of songs) {
     if (!song || !(song.sourceSongId || song.id)) continue;
     const result = enqueueDownload({
-      sessionDate, submissionId, songName: song.name || song.songName || '未命名',
+      sessionDate, submissionId: song.submissionId || submissionId, songName: song.name || song.songName || '未命名',
       singer: song.singer || '', platform: song.platform || getConfig().musicPlatform,
       sourceSongId: String(song.sourceSongId || song.id),
       extra: { album: song.album || '', durationSec: song.durationSec || 0 }, requestedBy,
@@ -270,8 +277,21 @@ function enqueueSongs(songs, { sessionDate, submissionId = null, requestedBy = '
 
 function enqueueSession(sessionDate, { requestedBy = 'admin' } = {}) {
   const selections = listSelections(sessionDate);
-  const added = enqueueSongs(selections.map((item) => ({ ...item, id: item.sourceSongId })), { sessionDate, requestedBy });
+  const added = enqueueSongs(selections.map((item) => ({ ...item, submissionId: item.id, id: item.sourceSongId })), { sessionDate, requestedBy });
   return { added, total: selections.length };
+}
+
+function syncSession(sessionDate) {
+  const selections = listSelections(sessionDate);
+  const ids = new Set(selections.map((item) => item.id));
+  const tasks = listSessionDownloads(sessionDate);
+  for (const task of tasks) {
+    const selected = task.submissionId ? ids.has(task.submissionId) : selections.some((item) => item.platform === task.platform && String(item.sourceSongId) === task.sourceSongId);
+    if (!selected && ['waiting', 'downloading'].includes(task.status)) cancel(task.id);
+    if (selected && task.status === 'canceled' && !running.has(task.id)) retryDownload(task.id);
+    if (selected && running.get(task.id)?.signal.aborted) resyncAfterCancel.set(task.id, sessionDate);
+  }
+  return enqueueSession(sessionDate, { requestedBy: 'system' });
 }
 
 function cancel(id) {
@@ -365,6 +385,7 @@ module.exports = {
   saveSong,
   enqueueSongs,
   enqueueSession,
+  syncSession,
   cancel,
   retry,
   buildSessionZip,

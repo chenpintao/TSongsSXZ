@@ -344,10 +344,8 @@
   }
 
   document.getElementById('exit').onclick = function () {
-    if (window.TSongsBridge && window.TSongsBridge.exit) window.TSongsBridge.exit();
-    else if (window.TSongsBridge && window.TSongsBridge.close) window.TSongsBridge.close();
-    else if (window.WebViewJavascriptBridge) window.WebViewJavascriptBridge.callHandler('exit');
-    else history.back();
+    if (window.history.length > 1) window.history.back();
+    else document.getElementById('status').textContent = '请使用系统返回键退出';
   };
   (async function () {
     const controller = new AbortController();

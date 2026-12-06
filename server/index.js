@@ -16,7 +16,7 @@ const auth = require('./auth');
 const transport = require('./transport');
 const { KeyedMutex, Mutex } = require('./lock');
 const { loginLimiter, sessionLimiter, searchLimiter, submitLimiter, apiLimiter } = require('./limiter');
-const { selectPlaylist } = require('./algorithm');
+const { allocate } = require('./allocation');
 const risk = require('./risk');
 const music = require('./music');
 const downloader = require('./downloader');
@@ -344,6 +344,22 @@ app.get('/api/results', (req, res) => {
   return res.json({ ok: true, published: true, date, publishedAt: publication.publishedAt, seed: publication.seed, items });
 });
 
+// 公示用于复算的候选快照；不包含投稿人身份或祝福语。
+function saveAllocation(date, result) {
+  const { candidates, listHash, encoded, finalSeed, version, seed, waiting, k, expectedWaitDays, skipped } = result;
+  const items = result.items.map(({ songId, grade, layer, d, cToday, randomHex, rank }) => ({ songId, grade, layer, d, cToday, randomHex, rank }));
+  db.setMeta('allocation:' + date, JSON.stringify({ candidates, listHash, encoded, finalSeed, version, seed, waiting, k, expectedWaitDays, skipped, items }));
+}
+
+app.get('/api/allocation', (req, res) => {
+  const date = String(req.query.date || logicalDate(new Date(), db.getConfig()));
+  const raw = db.getMeta('allocation:' + date);
+  if (!raw) return res.json({ ok: true, date, available: false });
+  const result = JSON.parse(raw);
+  const { candidates, listHash, encoded, finalSeed, version, seed, waiting, k, expectedWaitDays, skipped } = result;
+  return res.json({ ok: true, available: true, date, description: '最近一次主抽选结果，最终发布歌单请查看 /api/results', candidates, listHash, encoded, finalSeed, version, seed, seedSource: 'Node.js crypto.randomBytes（操作系统安全随机源）', waiting, k, expectedWaitDays, skipped, items: result.items });
+});
+
 app.post('/api/results/:submissionId/like', authUser, async (req, res) => {
   const cfg = db.getConfig();
   const date = logicalDate(new Date(), cfg);
@@ -444,11 +460,9 @@ app.post('/api/songs', authUser, async (req, res) => {
   if (!inOpenWindow(now, cfg)) return fail(res, 403, '当前不在点歌开放时段');
   if (!beforeDeadline(now, cfg)) return fail(res, 403, '本场点歌已截止');
 
-  const cooldown = userCooldown(req.user.uidHash, sessionDate);
-  if (cooldown) return fail(res, 403, '你上一轮的歌曲仍在今日歌单中，本轮进入冷却期');
-
   const body = req.body || {};
   const song = body.song || {};
+  if (!['高一', '高二', '高三'].includes(body.grade)) return fail(res, 400, '请选择你的年级');
   const checked = risk.validateSubmission({ target: body.target, blessing: body.blessing, song });
   if (!checked.ok) return fail(res, 400, checked.error);
   if (!MUSIC_PLATFORMS.includes(song.platform)) return fail(res, 400, '音乐源无效');
@@ -463,7 +477,7 @@ app.post('/api/songs', authUser, async (req, res) => {
     // 确认页要求先预取：这里再探测一次，失败也允许提交，但标记给管理端手动下载。
     const probe = await music.precheck(song).catch(() => ({ ok: false, error: '预取失败' }));
     const id = db.insertSubmission({
-      sessionDate, uidHash, uid: req.user.uid,
+      sessionDate, uidHash, uid: req.user.uid, grade: body.grade,
       songName: String(song.name).slice(0, 80), singer: String(song.singer || '未知歌手').slice(0, 80),
       platform: song.platform, sourceSongId: String(song.id),
       durationSec: Number(song.durationSec) || 180, target: body.target, blessing: body.blessing,
@@ -573,12 +587,27 @@ app.get('/api/admin/requests', authAdmin, (req, res) => {
   return reply(req, res, 200, { ...result, items, sessionDate });
 });
 
+// 已发布的歌单发生变更时，保留原有展示设置并重新分发最新快照。
+function refreshPublication(sessionDate) {
+  const publication = db.getPublication(sessionDate);
+  if (!publication) return;
+  const items = db.listSelections(sessionDate);
+  const snapshot = items.map((item) => ({
+    submissionId: item.id, rank: item.rank, songName: item.songName, singer: item.singer,
+    platform: item.platform, adminPicked: item.adminPicked, target: item.target, blessing: item.blessing,
+  }));
+  db.publish(sessionDate, { ...publication, snapshot });
+  downloader.syncSession(sessionDate);
+  db.log('system', 'playlist.publication.refresh', JSON.stringify({ date: sessionDate, count: items.length }), 'server', '');
+}
+
 app.post('/api/admin/requests/:id/blacklist', authAdmin, (req, res) => {
   const item = db.getSubmission(Number(req.params.id));
   if (!item) return fail(res, 404, '记录不存在');
   const added = db.addBlacklist(item.singer, item.songName, 'admin');
   db.updateSubmission(item.id, { adminRemoved: true });
   db.removeSelection(item.sessionDate, item.id);
+  refreshPublication(item.sessionDate);
   db.log('admin', 'blacklist.add', JSON.stringify({ from: item.id, song: item.songName, singer: item.singer, existed: added.existed }), clientIp(req), req.headers['user-agent'] || '');
   return reply(req, res, 200, { id: added.id, existed: added.existed });
 });
@@ -588,6 +617,7 @@ app.post('/api/admin/requests/:id/remove', authAdmin, (req, res) => {
   if (!item) return fail(res, 404, '记录不存在');
   db.updateSubmission(item.id, { adminRemoved: true });
   db.removeSelection(item.sessionDate, item.id);
+  refreshPublication(item.sessionDate);
   db.log('admin', 'request.remove', String(item.id), clientIp(req), req.headers['user-agent'] || '');
   return reply(req, res, 200, {});
 });
@@ -601,6 +631,7 @@ app.post('/api/admin/requests/:id/playlist', authAdmin, (req, res) => {
   if (existing.length >= 50) return fail(res, 400, '播放列表过长');
   db.updateSubmission(item.id, { adminPicked: true });
   db.addSelection({ sessionDate: item.sessionDate, submissionId: item.id, rank: existing.length + 1, adminPicked: true, weight: 0, source: 'admin' });
+  refreshPublication(item.sessionDate);
   db.log('admin', 'playlist.add', JSON.stringify({ id: item.id, song: item.songName }), clientIp(req), req.headers['user-agent'] || '');
   return reply(req, res, 200, {});
 });
@@ -622,10 +653,12 @@ app.post('/api/admin/playlist/add', authAdmin, (req, res) => {
   const submissionId = Number(req.body?.submissionId);
   const item = db.getSubmission(submissionId);
   if (!item) return fail(res, 404, '记录不存在');
+  if (db.isBlacklisted(item.singer, item.songName)) return fail(res, 400, '该歌曲在黑名单中');
   const existing = db.listSelections(item.sessionDate);
   if (existing.some((x) => x.id === item.id)) return reply(req, res, 200, { already: true });
   db.updateSubmission(item.id, { adminPicked: true });
   db.addSelection({ sessionDate: item.sessionDate, submissionId: item.id, rank: existing.length + 1, adminPicked: true, weight: 0, source: 'admin' });
+  refreshPublication(item.sessionDate);
   db.log('admin', 'playlist.add', String(item.id), clientIp(req), req.headers['user-agent'] || '');
   return reply(req, res, 200, {});
 });
@@ -635,32 +668,23 @@ app.delete('/api/admin/playlist/:id', authAdmin, (req, res) => {
   if (!item) return fail(res, 404, '记录不存在');
   db.removeSelection(item.sessionDate, item.id);
   db.updateSubmission(item.id, { adminPicked: false });
+  refreshPublication(item.sessionDate);
   db.log('admin', 'playlist.remove', String(item.id), clientIp(req), req.headers['user-agent'] || '');
   return reply(req, res, 200, {});
 });
 
-/** 从剩余候选里加权补抽一首；补抽结果不带管理员标签。 */
+/** 按新规则补满池顺延，保留已有歌单的歌手、歌曲和年级约束。 */
 function drawReplacement(sessionDate, existing) {
-  const cfg = db.getConfig();
-  const existingIds = new Set(existing.map((item) => Number(item.id)));
-  const candidates = db.listSessionCandidates(sessionDate)
-    .filter((item) => !existingIds.has(Number(item.id)));
-  if (!candidates.length) return null;
-  const seed = crypto.randomBytes(8).toString('hex');
-  const picked = selectPlaylist({
-    submissions: candidates,
-    config: { ...cfg, dailySongs: 1 },
-    now: new Date(),
-    seed,
-    isBlacklisted: db.isBlacklisted,
-  });
+  const seed = crypto.randomBytes(32).toString('hex');
+  const picked = allocate({ ...db.listAllocationHistory(sessionDate), date: sessionDate, seed, isBlacklisted: db.isBlacklisted, existing, replacement: true });
   const item = picked.items[0];
+  db.log('system', 'playlist.replacement.draw', JSON.stringify({ date: sessionDate, seed, listHash: picked.listHash, finalSeed: picked.finalSeed, existing: existing.map(({ id, songName, singer, grade }) => ({ id, songName, singer, grade })), replacement: item?.id || null, skipped: picked.skipped }), 'server', '');
   if (!item) return null;
   db.addSelection({
     sessionDate, submissionId: item.id, rank: existing.length + 1,
     adminPicked: false, weight: item.weight, source: 'auto', seed,
   });
-  return { ...item, seed, source: 'auto' };
+  return { ...item, rank: existing.length + 1, seed, source: 'auto' };
 }
 
 /** 取消歌单中的一首、加入黑名单，并手动随机补一首（无管理员标签）。 */
@@ -672,6 +696,7 @@ app.post('/api/admin/playlist/:id/blacklist', authAdmin, (req, res) => {
   db.removeSelection(item.sessionDate, item.id);
   const existing = db.listSelections(item.sessionDate);
   const replacement = drawReplacement(item.sessionDate, existing);
+  refreshPublication(item.sessionDate);
   db.log('admin', 'playlist.blacklist.swap', JSON.stringify({
     removed: item.id, song: item.songName, singer: item.singer,
     blacklistId: added.id, replacement: replacement ? replacement.id : null,
@@ -718,6 +743,7 @@ app.post('/api/admin/playlist/custom', authAdmin, (req, res) => {
     sessionDate, submissionId, rank: existing.length + 1,
     adminPicked: true, weight: 0, source: 'admin', seed: '',
   });
+  refreshPublication(sessionDate);
   db.log('admin', 'playlist.custom', JSON.stringify({ submissionId, name, singer }), clientIp(req), req.headers['user-agent'] || '');
   return reply(req, res, 200, { submissionId, items: db.listSelections(sessionDate) });
 });
@@ -726,17 +752,18 @@ app.post('/api/admin/select', authAdmin, (req, res) => {
   const cfg = db.getConfig();
   const now = new Date();
   const sessionDate = String(req.body?.date || logicalDate(now, cfg));
-  const seed = String(req.body?.seed || crypto.randomBytes(8).toString('hex'));
+  const seed = crypto.randomBytes(32).toString('hex');
   const result = dateLock.run(sessionDate, () => {
-    const submissions = db.listSessionCandidates(sessionDate);
-    if (!submissions.length) return { ok: false, error: '当天没有可抽选的记录' };
-    const picked = selectPlaylist({ submissions, config: cfg, now, seed, isBlacklisted: db.isBlacklisted });
+    const history = db.listAllocationHistory(sessionDate);
+    const picked = allocate({ ...history, date: sessionDate, seed, isBlacklisted: db.isBlacklisted });
     db.clearSelections(sessionDate);
     for (const item of picked.items) {
       db.addSelection({ sessionDate, submissionId: item.id, rank: item.rank, adminPicked: item.adminPicked, weight: item.weight, source: 'auto', seed });
     }
     db.log('admin', 'playlist.select', JSON.stringify({ date: sessionDate, seed, count: picked.items.length }), clientIp(req), req.headers['user-agent'] || '');
-    return { ok: true, date: sessionDate, seed, items: picked.items, totalDurationSec: picked.totalDurationSec, eligibleCount: picked.eligibleCount };
+    saveAllocation(sessionDate, picked);
+    refreshPublication(sessionDate);
+    return { ok: true, ...picked };
   });
   return result.then((data) => (data.ok ? reply(req, res, 200, data) : fail(res, 400, data.error))).catch((err) => fail(res, 500, err.message));
 });
@@ -751,7 +778,7 @@ app.post('/api/admin/publish', authAdmin, (req, res) => {
     rank: item.rank, songName: item.songName, singer: item.singer, platform: item.platform,
     adminPicked: item.adminPicked, target: item.target, blessing: item.blessing,
   }));
-  const seed = String(req.body?.seed || items[0]?.seed || crypto.randomBytes(8).toString('hex'));
+  const seed = String(items[0]?.seed || '');
   const publication = db.publish(sessionDate, {
     showTarget: req.body?.showTarget ?? cfg.showTarget,
     showBlessing: req.body?.showBlessing ?? cfg.showBlessing,
@@ -788,8 +815,19 @@ app.get('/api/admin/blacklist', authAdmin, (req, res) => {
 app.post('/api/admin/blacklist', authAdmin, (req, res) => {
   const singer = String(req.body?.singer || '').trim().slice(0, 80);
   const name = String(req.body?.name || '').trim().slice(0, 80);
-  if (!name) return fail(res, 400, '歌名不能为空');
+  if (!name || !singer) return fail(res, 400, '歌手和歌名不能为空');
   const added = db.addBlacklist(singer, name, 'admin');
+  const affected = [logicalDate(new Date(), db.getConfig())];
+  for (const date of affected) {
+    const matches = db.listSelections(date).filter((item) => db.isBlacklisted(item.singer, item.songName));
+    if (!matches.length) continue;
+    for (const item of matches) {
+      db.removeSelection(date, item.id);
+      db.updateSubmission(item.id, { adminPicked: false });
+    }
+    for (let i = 0; i < matches.length; i++) drawReplacement(date, db.listSelections(date));
+    refreshPublication(date);
+  }
   db.log('admin', 'blacklist.add', JSON.stringify({ singer, name, existed: added.existed }), clientIp(req), req.headers['user-agent'] || '');
   return reply(req, res, 200, { id: added.id, existed: added.existed });
 });
@@ -1079,13 +1117,12 @@ function autoPublishTick() {
       }
       return;
     }
-    const submissions = db.listSessionCandidates(sessionDate);
-    if (!submissions.length) return;
     let items = db.listSelections(sessionDate);
     let seed = items[0]?.seed || '';
     if (!items.length) {
-      seed = crypto.randomBytes(8).toString('hex');
-      const picked = selectPlaylist({ submissions, config: cfg, now, seed, isBlacklisted: db.isBlacklisted });
+      seed = crypto.randomBytes(32).toString('hex');
+      const picked = allocate({ ...db.listAllocationHistory(sessionDate), date: sessionDate, seed, isBlacklisted: db.isBlacklisted });
+      saveAllocation(sessionDate, picked);
       for (const item of picked.items) {
         db.addSelection({ sessionDate, submissionId: item.id, rank: item.rank, adminPicked: item.adminPicked, weight: item.weight, source: 'auto', seed });
       }

@@ -1874,6 +1874,15 @@
           <span class="field__label"><span>点歌对象</span><span class="counter" id="targetCount">0 / 30</span></span>
           <textarea class="field__input" id="targetInput" maxlength="30" rows="2" placeholder="例如：高三（2）班的同学们"></textarea>
         </label>
+        <label class="field" for="gradeInput">
+          <span class="field__label"><span>你的年级</span></span>
+          <select class="field__input" id="gradeInput" required>
+            <option value="">请选择年级</option>
+            <option value="高一">高一</option>
+            <option value="高二">高二</option>
+            <option value="高三">高三</option>
+          </select>
+        </label>
         <div class="chips" id="targetChips">
           <span class="chips__label">快捷填入</span>
           <button class="chip" type="button" data-fill="高三（2）班的同学们">高三（2）班</button>
@@ -2081,7 +2090,7 @@
   'use strict';
 
   var PAGE_VERSION = 'v2';
-  const TRUSTED_HASHES = { v2: '92f553efdc9f27cc9172ee3bbd687f989ee73d2686f987116ac686808ea51b4a' };
+  const TRUSTED_HASHES = { v2: 'd63c144b53b7f6a96dd423f7bc906729e8df56f5b7e318bbcdb1f5fec33b7dbb' };
 
   var state = {
     devMode: false,
@@ -2253,9 +2262,7 @@
   }
 
   function isInWebView() {
-    var ua = navigator.userAgent || '';
-    return !!(window.TSongsBridge || window.WebViewJavascriptBridge ||
-      ua.indexOf('TSongsWebView') >= 0 || ua.indexOf('TSongsSXZ') >= 0);
+    return !!(window.JsToJava && typeof window.JsToJava.getUserInfo === 'function');
   }
 
   function normalizeIdentity(value) {
@@ -2848,7 +2855,7 @@
     try {
       var data = await api('/api/songs', {
         method: 'POST',
-        body: { target: state.target.trim(), blessing: state.blessing.trim(), song: state.song },
+        body: { target: state.target.trim(), blessing: state.blessing.trim(), grade: document.getElementById('gradeInput').value, song: state.song },
       });
       state.remaining = typeof data.remainingToday === 'number' ? data.remainingToday : state.remaining;
       els.successId.textContent = '队列编号 #' + String(data.id || '—').padStart(4, '0');
@@ -2879,18 +2886,6 @@
   }
 
   function exitPage() {
-    try {
-      var bridge = window.TSongsBridge;
-      if (bridge) {
-        if (typeof bridge.exit === 'function') { bridge.exit(); return; }
-        if (typeof bridge.close === 'function') { bridge.close(); return; }
-        if (typeof bridge.back === 'function') { bridge.back(); return; }
-      }
-      if (window.WebViewJavascriptBridge && typeof window.WebViewJavascriptBridge.callHandler === 'function') {
-        window.WebViewJavascriptBridge.callHandler('exit');
-        return;
-      }
-    } catch (e) { /* fall through to history */ }
     if (window.history.length > 1) { window.history.back(); return; }
     showToast('请使用系统返回键退出');
   }
@@ -3406,6 +3401,7 @@
     els.nextBtn.addEventListener('click', function () {
       if (state.step === 1) {
         if (!state.target.trim()) return showToast('先写下点歌对象', true);
+        if (!document.getElementById('gradeInput').value) return showToast('请选择你的年级', true);
         setStep(2);
       } else if (state.step === 2) {
         if (!state.song) return showToast('先选一首歌', true);

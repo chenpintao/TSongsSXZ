@@ -112,15 +112,15 @@ function countUserSubmissions(uidHash, sessionDate) {
 
 function insertSubmission(data) {
   const result = db.prepare(`INSERT INTO submissions
-    (session_date,uid_hash,uid_enc,song_name,singer,platform,source_song_id,duration_sec,target_enc,blessing_enc,source,credit,src_credit,submitted_at,status,admin_picked,download_ok,download_error,risk_note,admin_removed)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`).run(
+    (session_date,uid_hash,uid_enc,song_name,singer,platform,source_song_id,duration_sec,target_enc,blessing_enc,source,credit,src_credit,submitted_at,status,admin_picked,download_ok,download_error,risk_note,grade,admin_removed)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)`).run(
     data.sessionDate, data.uidHash, encrypt(String(data.uid)), data.songName, data.singer,
     data.platform, data.sourceSongId || '', Number(data.durationSec) || 180,
     encrypt(data.target || ''), encrypt(data.blessing || ''), data.source || 'webview',
     Number(data.credit) || 80, Number(data.srcCredit) || 1, data.submittedAt || Date.now(),
     data.status || 'pending', data.adminPicked ? 1 : 0,
     data.downloadOk === undefined || data.downloadOk === null ? null : (data.downloadOk ? 1 : 0),
-    data.downloadError || '', data.riskNote || '',
+    data.downloadError || '', data.riskNote || '', data.grade || '',
   );
   return Number(result.lastInsertRowid);
 }
@@ -130,6 +130,7 @@ function decryptSubmission(row) {
   const item = {
     id: Number(row.id),
     sessionDate: row.session_date,
+    grade: row.grade || '',
     songName: row.song_name,
     singer: row.singer,
     platform: row.platform,
@@ -175,6 +176,14 @@ function listSessionCandidates(sessionDate) {
     .all(String(sessionDate)).map(decryptSubmission);
 }
 
+function listAllocationHistory(sessionDate) {
+  const submissions = db.prepare('SELECT * FROM submissions WHERE session_date<=? AND admin_removed=0 ORDER BY session_date ASC, id ASC')
+    .all(String(sessionDate)).map(decryptSubmission);
+  const publications = db.prepare('SELECT session_date,snapshot FROM publications WHERE session_date<? ORDER BY session_date ASC')
+    .all(String(sessionDate)).map((row) => ({ date: row.session_date, items: decryptJSON(row.snapshot, []) }));
+  return { submissions, publications };
+}
+
 function updateSubmission(id, patch) {
   const map = {
     status: 'status', adminPicked: 'admin_picked', downloadOk: 'download_ok',
@@ -206,8 +215,8 @@ function countSubmissionsByDate() {
 /* ---------------- 黑名单 ---------------- */
 
 function normalizeSongKey(singer, name) {
-  const clean = (v) => String(v || '').toLowerCase().replace(/[\s\-_.·・,，、/\\()[\]【】]/g, '').trim();
-  return `${clean(singer)}|${clean(name)}`;
+  const { normalizeText } = require('./risk');
+  return JSON.stringify([normalizeText(singer), normalizeText(name)]);
 }
 
 function listBlacklist({ q = '' } = {}) {
@@ -233,11 +242,7 @@ function removeBlacklist(id) {
 
 function isBlacklisted(singer, name) {
   const norm = normalizeSongKey(singer, name);
-  if (db.prepare('SELECT 1 FROM blacklist WHERE norm=?').get(norm)) return true;
-  // 同歌名不同来源/不同歌手写法也命中：再按歌名兜底。
-  const byName = String(name || '').trim();
-  if (!byName) return false;
-  return Boolean(db.prepare('SELECT 1 FROM blacklist WHERE lower(name)=lower(?)').get(byName));
+  return Boolean(db.prepare('SELECT 1 FROM blacklist WHERE norm=?').get(norm));
 }
 
 /* ---------------- 通知公告 ---------------- */
@@ -619,6 +624,10 @@ function listDownloads({ page = 1, pageSize = 50, status = '' } = {}) {
   return { total, page: Number(page), pageSize: limit, counts, items };
 }
 
+function listSessionDownloads(sessionDate) {
+  return db.prepare('SELECT * FROM download_tasks WHERE session_date=? AND removed=0').all(String(sessionDate)).map(mapDownloadTask);
+}
+
 function retryDownload(id) {
   return db.prepare("UPDATE download_tasks SET status='waiting', error='', updated_at=? WHERE id=? AND status IN ('failed','canceled')")
     .run(Date.now(), Number(id)).changes > 0;
@@ -656,7 +665,7 @@ module.exports = {
   withTransaction,
   getConfig, setConfig, getMeta, setMeta,
   ensureUser, getUser, updateUserCredit, countUserSubmissions,
-  insertSubmission, getSubmission, listSubmissions, listSessionCandidates, updateSubmission, countSubmissionsByDate,
+  insertSubmission, getSubmission, listSubmissions, listSessionCandidates, listAllocationHistory, updateSubmission, countSubmissionsByDate,
   normalizeSongKey, listBlacklist, addBlacklist, removeBlacklist, isBlacklisted,
   listNotices, getNotice, createNotice, updateNotice, removeNotice,
   log, flushLogs, getLogs, verifyLogChain, cleanupLogs,
@@ -665,7 +674,7 @@ module.exports = {
   toggleLike, likeCounts, userLikes,
   cacheGet, cacheSet, savePage, activePage,
   getAdminAuth, setAdminAuth,
-  enqueueDownload, claimDownload, updateDownload, updateDownloadSource, listDownloads,
+  enqueueDownload, claimDownload, updateDownload, updateDownloadSource, listDownloads, listSessionDownloads,
   retryDownload, cancelDownload, removeDownload, clearDownloads, recoverDownloads,
   addDownloadRecord, listDownloadRecords,
 };
