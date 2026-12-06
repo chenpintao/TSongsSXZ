@@ -43,12 +43,21 @@ function request(endpoint, params, fetcher, headers = {}, signal) {
 }
 
 function safeId(id) {
-  return /^[\w-]{1,180}$/.test(String(id || ''));
+  return /^[\w+\/=\-]{1,180}$/.test(String(id || ''));
 }
 
 async function search(src, kw, fetcher = fetch) {
   let rows;
-  if (process.env.MUSIC_API_BASE_URL) {
+  if (process.env.GO_MUSIC_API_BASE_URL) {
+    const url = new URL(`${process.env.GO_MUSIC_API_BASE_URL.replace(/\/+$/, '')}/api/v1/music/search`);
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid music API protocol');
+    url.search = new URLSearchParams({ q: kw, type: 'song', sources: src });
+    const response = await fetcher(url, { signal: timeoutSignal(undefined, 30000), redirect: 'error' });
+    if (!response.ok) throw new Error('Search request failed');
+    const data = await response.json();
+    if (data.code !== 200 || !data.data || (data.data.songs != null && !Array.isArray(data.data.songs))) throw new Error('Invalid search response');
+    rows = (data.data.songs || []).map((song) => ({ id: song.id, title: song.name, artist: song.artist, album: song.album, duration: song.duration }));
+  } else if (process.env.MUSIC_API_BASE_URL) {
     const response = await request('search', { src, kw, limit: 20 }, fetcher);
     if (!response.ok) throw new Error('Search request failed');
     const data = await response.json();
@@ -90,6 +99,9 @@ async function searchAll(kw, { platforms = sources, limit = 20, fetcher = fetch 
 function extFromResponse(response) {
   const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (EXT_BY_TYPE[type]) return EXT_BY_TYPE[type];
+  const disposition = response.headers.get('content-disposition') || '';
+  const filenameExt = /\.(mp3|flac|m4a|aac|ogg|wav)(?:["';\s]|$)/i.exec(disposition);
+  if (filenameExt) return filenameExt[1].toLowerCase();
   // 部分源返回 application/octet-stream，按 URL 后缀兜底。
   const url = String(response.url || '');
   const m = /\.(mp3|flac|m4a|aac|ogg|wav)(?:$|\?)/i.exec(url);
@@ -139,6 +151,20 @@ async function openFromMusicDl(src, id, { range = '', fetcher = fetch, signal } 
   return { response, ...meta };
 }
 
+async function openFromGoMusicApi(src, id, { range = '', fetcher = fetch, signal } = {}) {
+  const url = new URL(`${process.env.GO_MUSIC_API_BASE_URL.replace(/\/+$/, '')}/api/v1/music/stream`);
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid music API protocol');
+  url.search = new URLSearchParams({ source: src, id: String(id) });
+  const headers = range ? { Range: range } : {};
+  const response = await fetcher(url, { headers, redirect: 'error', signal: timeoutSignal(signal, 30000) });
+  try {
+    return { response, ...validateAudioResponse(response) };
+  } catch (err) {
+    try { await response.body?.cancel(); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
 /**
  * 打开音频流。返回的 response 由调用方负责消费/取消。
  */
@@ -148,7 +174,8 @@ async function openAudio(src, id, opts = {}) {
   const fetcher = opts.fetcher || fetch;
   const errors = [];
   const providers = [];
-  if (process.env.MUSIC_API_BASE_URL) providers.push(() => openFromProxy(src, id, { ...opts, fetcher }));
+  if (process.env.GO_MUSIC_API_BASE_URL) providers.push(() => openFromGoMusicApi(src, id, { ...opts, fetcher }));
+  else if (process.env.MUSIC_API_BASE_URL) providers.push(() => openFromProxy(src, id, { ...opts, fetcher }));
   else providers.push(() => openFromMeting(src, id, { ...opts, fetcher }));
   if (getConfig().musicDlBaseUrl) providers.push(() => openFromMusicDl(src, id, { ...opts, fetcher }));
   for (const provider of providers) {
@@ -178,8 +205,10 @@ async function audio(src, id, fetcher = fetch) {
 async function inspect(src, id, { fetcher = fetch } = {}) {
   try {
     const { response, ext, contentLength } = await openAudio(src, id, { fetcher, range: 'bytes=0-0' });
+    const rangeTotal = /\/(\d+)$/.exec(response.headers.get('content-range') || '');
+    const total = rangeTotal ? Number(rangeTotal[1]) : (response.status === 206 ? 0 : contentLength);
     try { await response.body?.cancel(); } catch { /* ignore */ }
-    return { ok: true, ext, contentLength, previewOnly: contentLength > 0 && contentLength < 120 * 1024 };
+    return { ok: true, ext, contentLength: total, previewOnly: total > 0 && total < 120 * 1024 };
   } catch (err) {
     return { ok: false, error: err.message };
   }

@@ -6,6 +6,7 @@
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
+    "start:music": "node scripts/start-with-music.js",
     "dev": "node --watch server/index.js",
     "test": "node --test",
     "build:page": "node scripts/build-page.js"

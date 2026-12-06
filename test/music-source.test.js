@@ -24,3 +24,34 @@ test('requests downloadable audio and rejects a non-audio response', async () =>
   assert.equal(audio.buffer.toString(), 'ID3');
   await assert.rejects(music.audio('qq', '123', async () => Response.json({ error: 'unavailable' })));
 });
+
+test('go-music-api search and streaming use the upstream REST protocol', async () => {
+  process.env.GO_MUSIC_API_BASE_URL = 'http://127.0.0.1:8080';
+  try {
+    const items = await music.search('qq', '歌 & 曲', async url => {
+      assert.equal(url.pathname, '/api/v1/music/search');
+      assert.equal(url.searchParams.get('q'), '歌 & 曲');
+      assert.equal(url.searchParams.get('sources'), 'qq');
+      return Response.json({ code: 200, data: { type: 'song', songs: [{ id: '123', name: '歌', artist: '歌手', duration: 99 }] } });
+    });
+    assert.deepEqual(items, [{ id: '123', name: '歌', singer: '歌手', album: '', durationSec: 99, platform: 'qq' }]);
+    const { response, ext } = await music.openAudio('qq', '123', { range: 'bytes=2-', fetcher: async (url, options) => {
+      assert.equal(url.pathname, '/api/v1/music/stream');
+      assert.equal(url.searchParams.get('source'), 'qq');
+      assert.equal(options.headers.Range, 'bytes=2-');
+      return new Response('audio', { status: 206, headers: { 'content-type': 'audio/flac' } });
+    } });
+    assert.equal(ext, 'flac');
+    assert.equal(await response.text(), 'audio');
+    const probe = await music.inspect('joox', 'abc+def/==', { fetcher: async (url) => {
+      assert.equal(url.searchParams.get('id'), 'abc+def/==');
+      return new Response('x', { status: 206, headers: { 'content-type': 'audio/mpeg', 'content-range': 'bytes 0-0/1234567', 'content-length': '1' } });
+    } });
+    assert.equal(probe.contentLength, 1234567);
+    assert.equal(probe.previewOnly, false);
+    await assert.rejects(music.search('qq', 'x', async () => Response.json({ code: 500 })));
+    await assert.rejects(music.openAudio('qq', '123', { fetcher: async () => Response.json({ error: 'failed' }) }));
+  } finally {
+    delete process.env.GO_MUSIC_API_BASE_URL;
+  }
+});
