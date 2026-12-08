@@ -26,7 +26,7 @@ Windows 也可使用 `start.bat` / `start-dev.bat`；服务启动后可打开 `w
 
 管理端“设置 → 更新 → 登录自启动”可为运行后端的 Windows 用户启用或关闭登录自启动。它使用该用户的注册表 Run 项，只有该用户登录后才启动，并非开机系统服务；需要允许当前用户访问注册表。注册项指向当前 Node 可执行文件和项目路径，移动项目或 Node 后需重新设置。登录启动不会继承启动后端时在命令行临时设置的环境变量，生产环境应另行安全配置必要变量；远程管理操作影响的是服务器上运行进程的账户，而非浏览器所在账户。关闭开关不会停止当前进程。
 
-Windows x64 部署包可使用 `powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -ServerIp 192.168.1.50` 生成在 `dist/`；`-ServerIp` 会把包内 `web/song.html`、`views/song.html` 和 `web/admin.html` 的服务器地址改成实际部署地址，并在包根目录写入 `服务器地址.txt`（省略时打包过程会提示输入）。构建需要 npm、已初始化的音乐服务源码、Go 和源码内的 vendor 依赖（也可用 `GO_EXE` 指向 Go 可执行文件），以及 `dependencies/nodejs-win-x64/` 中的 x64 Node.js 运行时和许可证。包内含 Node.js、生产依赖、音乐服务源码与编译后的托管服务，不含 Go 编译器、本地数据或凭据；具体部署要求见包内 `DEPLOY-WINDOWS.md`。这是 ZIP 部署包，不是安装程序。
+Windows x64 部署包可双击项目根目录的 `package-windows.bat` 并输入服务器地址，或使用 `powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -ServerIp 192.168.1.50` 生成在 `dist/`；指定地址会把包内 `web/song.html`、`views/song.html` 和 `web/admin.html` 的服务器地址改成实际部署地址，并在包根目录写入 `服务器地址.txt`。构建需要 npm、已初始化的音乐服务源码、Go 和源码内的 vendor 依赖（也可用 `GO_EXE` 指向 Go 可执行文件），以及 `dependencies/nodejs-win-x64/` 中的 x64 Node.js 运行时和许可证。包内含 Node.js、生产依赖、音乐服务源码与编译后的托管服务，不含 Go 编译器、本地数据或凭据；具体部署要求见包内 `DEPLOY-WINDOWS.md`。这是 ZIP 部署包，不是安装程序。
 
 初次初始化的管理密码默认是 `admin123`，也可通过 `ADMIN_PASSWORD` 设置。数据库创建后，修改密码请使用管理端的安全设置；重新设置环境变量不会覆盖已有认证记录。
 开发模式提供模拟身份，仅供本地测试；部署时关闭 `DEV_MODE` 并配置 WebView 身份桥接。
