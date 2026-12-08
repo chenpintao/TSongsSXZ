@@ -1619,9 +1619,16 @@
   .notice-item { padding: 14px 0; border-bottom: 1px solid var(--line); }
   .notice-item:first-child { padding-top: 2px; }
   .notice-item:last-child { border-bottom: 0; }
-  .notice-item-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .notice-item-head b { font-size: 14px; font-weight: 600; }
-  .notice-item-head time { margin-left: auto; color: var(--ink-4); font-family: var(--font-mono); font-size: 10px; }
+  .notice-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .notice-item-head b { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+  .notice-item-head time { margin-left: auto; color: var(--ink-4); font-family: var(--font-mono); font-size: 10px; white-space: nowrap; }
+  .notice-item summary { cursor: pointer; list-style: none; }
+  .notice-item summary::-webkit-details-marker { display: none; }
+  .notice-item summary::after { content: '展开 ▾'; color: var(--ink-4); font-size: 11px; white-space: nowrap; }
+  .notice-item[open] summary::after { content: '收起 ▴'; }
+  .grade-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; color: var(--ink-2); font-size: 12px; }
+  .page--object .grade-row select { width: auto; min-width: 108px; min-height: 36px; max-height: none; padding: 6px 28px 6px 10px; font-size: 12px; }
+  .grade-row button { font-size: 12px; }
   .notice-level {
     padding: 2px 6px;
     border: 1px solid var(--line-strong);
@@ -1837,6 +1844,7 @@
     .tag-preview { display: none; }
     /* 矮屏也必须一屏放下，只有歌曲列表可以滚动。 */
     .page--object { gap: 6px; }
+    .grade-row { margin-bottom: 4px; }
     .page--object .field__label { margin-bottom: 8px; }
     .page--object .field__input { max-height: 3.4em; }
   }
@@ -1853,6 +1861,7 @@
       padding-bottom: 4px;
       font-size: 22px;
     }
+    .page--object .grade-row select { min-height: 32px; padding: 4px 28px 4px 10px; font-size: 12px; }
     .chips { gap: 5px; }
     .chip { padding: 4px 9px; font-size: 11px; }
     .page--wish { gap: 6px; min-height: 0; }
@@ -1950,18 +1959,19 @@
           <h1>这首歌，想送给谁？</h1>
           <p class="lede">写下一个名字、一个称呼，或一段想说的话。它会和你的祝福一起，出现在今天的校园歌单里。</p>
         </div>
-        <label class="field" for="targetInput">
-          <span class="field__label"><span>点歌对象</span><span class="counter" id="targetCount">0 / 30</span></span>
-          <textarea class="field__input" id="targetInput" maxlength="30" rows="2" placeholder="例如：高三（2）班的同学们"></textarea>
-        </label>
-        <label class="field" for="gradeInput">
-          <span class="field__label"><span>你的年级</span></span>
-          <select class="field__input" id="gradeInput" required>
+        <div class="grade-row">
+          <label for="gradeInput">你的年级</label>
+          <select class="field__input" id="gradeInput" required aria-label="你的年级">
             <option value="">请选择年级</option>
             <option value="高一">高一</option>
             <option value="高二">高二</option>
             <option value="高三">高三</option>
           </select>
+          <button class="ghost hidden" id="gradeChange" type="button">修改</button>
+        </div>
+        <label class="field" for="targetInput">
+          <span class="field__label"><span>点歌对象</span><span class="counter" id="targetCount">0 / 30</span></span>
+          <textarea class="field__input" id="targetInput" maxlength="30" rows="2" placeholder="例如：高三（2）班的同学们"></textarea>
         </label>
         <div class="chips" id="targetChips">
           <span class="chips__label">快捷填入</span>
@@ -2738,15 +2748,16 @@
 
   function renderNotices() {
     var items = state.notices || [];
-    var pinned = items.filter(function (item) { return item.pinned; })[0] || items[0];
-    if (pinned && !state.noticeRead) {
+    var unread = items.filter(function (item) { return !item.read; });
+    var pinned = unread.filter(function (item) { return item.pinned; })[0] || unread[0];
+    if (pinned) {
       els.noticeBanner.classList.remove('hidden');
       els.noticeBannerTitle.textContent = pinned.title || '有新的通知';
     } else {
       els.noticeBanner.classList.add('hidden');
     }
-    if (items.length && !state.noticeRead) {
-      els.noticeBadge.textContent = String(items.length);
+    if (unread.length) {
+      els.noticeBadge.textContent = String(unread.length);
       els.noticeBadge.classList.remove('hidden');
     } else {
       els.noticeBadge.classList.add('hidden');
@@ -2757,18 +2768,18 @@
     }
     var labels = { info: '通知', success: '好消息', warn: '注意', danger: '重要' };
     els.noticeBody.innerHTML = items.map(function (item) {
-      return '<article class="notice-item">' +
-        '<div class="notice-item-head"><span class="notice-level ' + escapeHtml(item.level) + '">' +
+      return '<details class="notice-item">' +
+        '<summary class="notice-item-head"><span class="notice-level ' + escapeHtml(item.level) + '">' +
         escapeHtml(labels[item.level] || '通知') + '</span><b>' + escapeHtml(item.title) + '</b>' +
-        '<time>' + escapeHtml(formatTime(item.updatedAt)) + '</time></div>' +
+        '<time>' + escapeHtml(formatTime(item.updatedAt)) + '</time></summary>' +
         '<div class="notice-rich">' + String(item.html || '') + '</div>' +
-        '</article>';
+        '</details>';
     }).join('');
   }
 
   async function loadNotices() {
     try {
-      var data = await plainFetch('/api/notices');
+      var data = await api('/api/my/notices');
       state.notices = Array.isArray(data.items) ? data.items : [];
       renderNotices();
     } catch (e) {
@@ -2776,10 +2787,16 @@
     }
   }
 
-  function openNotices() {
-    state.noticeRead = true;
-    renderNotices();
+  async function openNotices() {
     els.noticeModal.classList.remove('hidden');
+    var unread = state.notices.filter(function (item) { return !item.read; });
+    if (!unread.length) return;
+    try {
+      await api('/api/my/notices/read', { method: 'POST', body: { items: unread.map(function (item) { return { id: item.id, updatedAt: item.updatedAt }; }) } });
+      unread.forEach(function (item) { item.read = true; });
+      els.noticeBanner.classList.add('hidden');
+      els.noticeBadge.classList.add('hidden');
+    } catch (e) { showToast('已读状态保存失败，请重试', true); }
   }
 
   function renderBlacklist() {
@@ -3568,10 +3585,33 @@
       if (state.step > 1) setStep(state.step - 1);
     });
 
+    var gradeInput = document.getElementById('gradeInput');
+    var gradeChange = document.getElementById('gradeChange');
+    gradeChange.addEventListener('click', function () {
+      gradeInput.disabled = false;
+      gradeChange.classList.add('hidden');
+      gradeInput.focus();
+    });
+    gradeInput.addEventListener('change', async function () {
+      var grade = gradeInput.value;
+      if (!grade) return;
+      gradeInput.disabled = true;
+      try {
+        await api('/api/my/preferences', { method: 'PUT', body: { grade: grade } });
+        state.savedGrade = grade;
+        gradeChange.classList.remove('hidden');
+      } catch (e) {
+        gradeInput.value = state.savedGrade || '';
+        gradeInput.disabled = Boolean(state.savedGrade);
+        gradeChange.classList.toggle('hidden', !state.savedGrade);
+        showToast('年级保存失败，请重试', true);
+      }
+    });
+
     els.nextBtn.addEventListener('click', function () {
       if (state.step === 1) {
         if (!state.target.trim()) return showToast('先写下点歌对象', true);
-        if (!document.getElementById('gradeInput').value) return showToast('请选择你的年级', true);
+        if (!state.savedGrade || gradeInput.value !== state.savedGrade) return showToast('请选择并保存你的年级', true);
         setStep(2);
       } else if (state.step === 2) {
         if (!state.song) return showToast('先选一首歌', true);
@@ -3694,6 +3734,12 @@
       state.uid = session.uid || identity.uid;
       state.remaining = typeof session.remainingToday === 'number' ? session.remainingToday : null;
       state.sessionReady = true;
+
+      var preferences = await api('/api/my/preferences');
+      state.savedGrade = preferences.grade || '';
+      document.getElementById('gradeInput').value = state.savedGrade;
+      document.getElementById('gradeInput').disabled = Boolean(state.savedGrade);
+      document.getElementById('gradeChange').classList.toggle('hidden', !state.savedGrade);
 
       await refreshStatus();
       scheduleStatusRefresh();

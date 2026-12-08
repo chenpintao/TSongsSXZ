@@ -26,3 +26,21 @@ test('blacklist matches normalized singer and title together', () => {
   assert.equal(db.isBlacklisted('甲', '同名'), true);
   assert.equal(db.isBlacklisted('乙', '同名！'), false);
 });
+
+test('grade preferences and notice reads persist per user and notice version', () => {
+  db.setUserGrade('user-a', '高一');
+  assert.equal(db.getUserGrade('user-a'), '高一');
+  assert.equal(db.getUserGrade('user-b'), '');
+  db.setUserGrade('user-a', '高二');
+  assert.equal(db.getUserGrade('user-a'), '高二');
+  const notice = db.createNotice({ title: '通知', content: '内容' });
+  db.markNoticesRead('user-a', [{ id: notice.id, updatedAt: notice.updatedAt }]);
+  assert.equal(db.getNoticeReads('user-a').get(notice.id), notice.updatedAt);
+  assert.equal(db.getNoticeReads('user-b').has(notice.id), false);
+  const updated = db.updateNotice(notice.id, { content: '新内容' });
+  assert.notEqual(db.getNoticeReads('user-a').get(notice.id), updated.updatedAt);
+  db.markNoticesRead('user-a', [{ id: notice.id, updatedAt: notice.updatedAt }]);
+  assert.notEqual(db.getNoticeReads('user-a').get(notice.id), updated.updatedAt);
+  db.markNoticesRead('user-a', [{ id: notice.id, updatedAt: updated.updatedAt }]);
+  assert.equal(db.getNoticeReads('user-a').get(notice.id), updated.updatedAt);
+});

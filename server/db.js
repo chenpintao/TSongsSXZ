@@ -99,6 +99,25 @@ function getUser(uidHash) {
   return db.prepare('SELECT * FROM users WHERE uid_hash=?').get(String(uidHash)) || null;
 }
 
+function getUserGrade(uidHash) {
+  return db.prepare('SELECT grade FROM user_preferences WHERE uid_hash=?').get(String(uidHash))?.grade || '';
+}
+
+function setUserGrade(uidHash, grade) {
+  db.prepare('INSERT INTO user_preferences(uid_hash,grade) VALUES(?,?) ON CONFLICT(uid_hash) DO UPDATE SET grade=excluded.grade').run(String(uidHash), grade);
+}
+
+function getNoticeReads(uidHash) {
+  return new Map(db.prepare('SELECT notice_id, notice_updated_at FROM notice_reads WHERE uid_hash=?').all(String(uidHash)).map(row => [Number(row.notice_id), Number(row.notice_updated_at)]));
+}
+
+function markNoticesRead(uidHash, items) {
+  const stmt = db.prepare(`INSERT INTO notice_reads(uid_hash,notice_id,notice_updated_at)
+    SELECT ?,id,updated_at FROM notices WHERE id=? AND updated_at=? AND enabled=1
+    ON CONFLICT(uid_hash,notice_id) DO UPDATE SET notice_updated_at=excluded.notice_updated_at`);
+  withTransaction(() => { for (const item of items) stmt.run(String(uidHash), item.id, item.updatedAt); });
+}
+
 function updateUserCredit(uidHash, credit, sourceCredit) {
   db.prepare('UPDATE users SET credit=?, source_credit=? WHERE uid_hash=?')
     .run(Math.round(credit), Number(sourceCredit) || 1, String(uidHash));
@@ -293,7 +312,7 @@ function updateNotice(id, patch = {}) {
     pinned: patch.pinned === undefined ? existing.pinned : Boolean(patch.pinned),
   };
   db.prepare('UPDATE notices SET title=?,content=?,level=?,enabled=?,pinned=?,updated_at=? WHERE id=?')
-    .run(next.title, next.content, next.level, next.enabled ? 1 : 0, next.pinned ? 1 : 0, Date.now(), Number(id));
+    .run(next.title, next.content, next.level, next.enabled ? 1 : 0, next.pinned ? 1 : 0, Math.max(Date.now(), existing.updatedAt + 1), Number(id));
   return getNotice(id);
 }
 
@@ -670,7 +689,7 @@ module.exports = {
   db,
   withTransaction,
   getConfig, setConfig, getMeta, setMeta,
-  ensureUser, getUser, updateUserCredit, countUserSubmissions,
+  ensureUser, getUser, getUserGrade, setUserGrade, getNoticeReads, markNoticesRead, updateUserCredit, countUserSubmissions,
   insertSubmission, getSubmission, listSubmissions, listSessionCandidates, listAllocationHistory, updateSubmission, countSubmissionsByDate,
   normalizeSongKey, listBlacklist, addBlacklist, removeBlacklist, isBlacklisted,
   listNotices, getNotice, createNotice, updateNotice, removeNotice,

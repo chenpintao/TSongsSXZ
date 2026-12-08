@@ -11,7 +11,7 @@
 
 const { encrypt, hashUid } = require('./secure');
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 function tableExists(db, name) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
@@ -89,6 +89,17 @@ function createFresh(db) {
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_notices_enabled ON notices(enabled, pinned, updated_at);
+
+    CREATE TABLE IF NOT EXISTS user_preferences (
+      uid_hash TEXT PRIMARY KEY,
+      grade TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS notice_reads (
+      uid_hash TEXT NOT NULL,
+      notice_id INTEGER NOT NULL,
+      notice_updated_at INTEGER NOT NULL,
+      PRIMARY KEY (uid_hash, notice_id)
+    );
 
     CREATE TABLE IF NOT EXISTS logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

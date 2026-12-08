@@ -346,6 +346,29 @@ app.get('/api/notices', (req, res) => {
   res.json({ ok: true, items: db.listNotices().map(noticePublicView) });
 });
 
+app.get('/api/my/preferences', authUser, (req, res) => {
+  return reply(req, res, 200, { grade: db.getUserGrade(req.user.uidHash) });
+});
+
+app.put('/api/my/preferences', authUser, (req, res) => {
+  const grade = req.body?.grade;
+  if (!['高一', '高二', '高三'].includes(grade)) return fail(res, 400, '请选择你的年级');
+  db.setUserGrade(req.user.uidHash, grade);
+  return reply(req, res, 200, { grade });
+});
+
+app.get('/api/my/notices', authUser, (req, res) => {
+  const reads = db.getNoticeReads(req.user.uidHash);
+  return reply(req, res, 200, { items: db.listNotices().map(row => ({ ...noticePublicView(row), read: reads.get(row.id) === row.updatedAt })) });
+});
+
+app.post('/api/my/notices/read', authUser, (req, res) => {
+  const items = req.body?.items;
+  if (!Array.isArray(items) || items.length > 1000 || items.some(item => !item || !Number.isSafeInteger(item.id) || !Number.isSafeInteger(item.updatedAt))) return fail(res, 400, '通知数据无效');
+  db.markNoticesRead(req.user.uidHash, items);
+  return reply(req, res, 200, {});
+});
+
 app.get('/api/results', (req, res) => {
   const cfg = db.getConfig();
   const date = String(req.query.date || logicalDate(new Date(), cfg));
@@ -488,7 +511,8 @@ app.post('/api/songs', authUser, async (req, res) => {
 
   const body = req.body || {};
   const song = body.song || {};
-  if (!['高一', '高二', '高三'].includes(body.grade)) return fail(res, 400, '请选择你的年级');
+  const grade = db.getUserGrade(req.user.uidHash) || body.grade;
+  if (!['高一', '高二', '高三'].includes(grade)) return fail(res, 400, '请选择你的年级');
   const checked = risk.validateSubmission({ target: body.target, blessing: body.blessing, song });
   if (!checked.ok) return fail(res, 400, checked.error);
   if (!MUSIC_PLATFORMS.includes(song.platform)) return fail(res, 400, '音乐源无效');
@@ -503,7 +527,7 @@ app.post('/api/songs', authUser, async (req, res) => {
     // 确认页要求先预取：这里再探测一次，失败也允许提交，但标记给管理端手动下载。
     const probe = await music.precheck(song).catch(() => ({ ok: false, error: '预取失败' }));
     const id = db.insertSubmission({
-      sessionDate, uidHash, uid: req.user.uid, grade: body.grade,
+      sessionDate, uidHash, uid: req.user.uid, grade,
       songName: String(song.name).slice(0, 80), singer: String(song.singer || '未知歌手').slice(0, 80),
       platform: song.platform, sourceSongId: String(song.id),
       durationSec: Number(song.durationSec) || 180, target: body.target, blessing: body.blessing,
