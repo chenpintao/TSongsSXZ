@@ -71,6 +71,8 @@ const DEFAULT_CONFIG = {
   // 可选的“下一次点歌开启时间”（ISO 字符串）；为空时按 openWindows 计算。
   nextOpenAt: '',
   forcePaused: false,
+  manualMode: '',
+  manualUntil: '',
   showTarget: true,
   showBlessing: true,
   musicPlatform: 'mock',

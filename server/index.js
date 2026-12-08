@@ -97,9 +97,25 @@ function readView(name) {
   return fs.readFileSync(path.join(WEB_DIR, name), 'utf8');
 }
 
+function activeManualMode(cfg, now) {
+  return ['open', 'closed'].includes(cfg.manualMode) && Date.parse(cfg.manualUntil) > now.getTime() ? cfg.manualMode : '';
+}
+
+function nextScheduleBoundary(now, cfg) {
+  const current = inOpenWindow(now, cfg) && beforeDeadline(now, cfg);
+  const start = Math.floor(now.getTime() / 60000) * 60000;
+  for (let i = 1; i <= 8 * 24 * 60; i += 1) {
+    const candidate = new Date(start + i * 60000);
+    if ((inOpenWindow(candidate, cfg) && beforeDeadline(candidate, cfg)) !== current || logicalDate(candidate, cfg) !== logicalDate(now, cfg)) return candidate.toISOString();
+  }
+  return new Date(start + 24 * 60 * 60000).toISOString();
+}
+
 function phaseOf(cfg, now = new Date()) {
   const date = logicalDate(now, cfg);
   if (db.getPublication(date)) return 'published';
+  const manual = activeManualMode(cfg, now);
+  if (manual) return manual === 'open' ? 'open' : 'paused';
   if (cfg.forcePaused) return 'paused';
   if (inOpenWindow(now, cfg) && beforeDeadline(now, cfg)) return 'open';
   if (beforeDeadline(now, cfg)) return 'closed';
@@ -150,8 +166,8 @@ function publicStatus(req) {
     serverTime: Date.now(),
     sessionDate,
     phase: phaseOf(cfg, now),
-    openNow: !cfg.forcePaused && beforeDeadline(now, cfg) && inOpenWindow(now, cfg),
-    paused: Boolean(cfg.forcePaused),
+    openNow: phaseOf(cfg, now) === 'open',
+    paused: phaseOf(cfg, now) === 'paused',
     deadline: sessionDeadline(now, cfg).toISOString(),
     nextOpenAt: effectiveNextOpen(now, cfg),
     musicPlatform: cfg.musicPlatform,
@@ -448,7 +464,7 @@ app.post('/api/session', (req, res) => {
 app.get('/api/music/search', authUser, async (req, res) => {
   const limit = searchLimiter.take(`${req.user.uid}|${clientIp(req)}`);
   if (!limit.ok) return fail(res, 429, `搜索过于频繁，请 ${limit.retryAfter} 秒后再试`);
-  const all = String(req.query.all || '') === '1';
+  const all = db.getConfig().musicPlatform !== 'mock' || String(req.query.all || '') === '1';
   const result = await music.search(req.query.q, { all });
   if (!result.ok) return reply(req, res, result.status || 400, { error: result.error });
   return reply(req, res, 200, { items: result.items, errors: result.errors || [], cached: Boolean(result.cached) });
@@ -468,9 +484,7 @@ app.post('/api/songs', authUser, async (req, res) => {
   const now = new Date();
   const sessionDate = logicalDate(now, cfg);
 
-  if (cfg.forcePaused) return fail(res, 403, '点歌已暂停，请稍后再来');
-  if (!inOpenWindow(now, cfg)) return fail(res, 403, '当前不在点歌开放时段');
-  if (!beforeDeadline(now, cfg)) return fail(res, 403, '本场点歌已截止');
+  if (phaseOf(cfg, now) !== 'open') return fail(res, 403, '当前未开放点歌');
 
   const body = req.body || {};
   const song = body.song || {};
@@ -559,6 +573,18 @@ app.post('/api/admin/password', (req, res) => {
 
 /* ---------------- 管理端：概览 / 点歌列表 ---------------- */
 
+app.post('/api/admin/request-mode', authAdmin, (req, res) => {
+  const mode = String(req.body?.mode || '');
+  if (!['open', 'closed', 'auto'].includes(mode)) return fail(res, 400, '控制模式无效');
+  const cfg = db.getConfig();
+  const now = new Date();
+  if (mode === 'open' && db.getPublication(logicalDate(now, cfg))) return fail(res, 400, '本服务日歌单已发布，不能直接开启新一轮');
+  const manualUntil = mode === 'auto' ? '' : nextScheduleBoundary(now, cfg);
+  db.setConfig({ manualMode: mode === 'auto' ? '' : mode, manualUntil, forcePaused: false });
+  db.log('admin', 'request.mode', JSON.stringify({ mode, manualUntil }), clientIp(req), req.headers['user-agent'] || '');
+  return reply(req, res, 200, { phase: phaseOf(db.getConfig(), now), manualUntil });
+});
+
 app.get('/api/admin/overview', authAdmin, (req, res) => {
   const cfg = db.getConfig();
   const now = new Date();
@@ -571,6 +597,8 @@ app.get('/api/admin/overview', authAdmin, (req, res) => {
     version: VERSION,
     sessionDate,
     phase: phaseOf(cfg, now),
+    manualMode: activeManualMode(cfg, now),
+    manualUntil: activeManualMode(cfg, now) ? cfg.manualUntil : '',
     deadline: sessionDeadline(now, cfg).toISOString(),
     nextOpenAt: effectiveNextOpen(now, cfg),
     requestCount: submissions.total,
@@ -1240,7 +1268,7 @@ function autoPublishTick() {
     const cfg = db.getConfig();
     const now = new Date();
     const sessionDate = logicalDate(now, cfg);
-    if (beforeDeadline(now, cfg)) return;
+    if (beforeDeadline(now, cfg) || activeManualMode(cfg, now) === 'open') return;
     if (db.getPublication(sessionDate)) {
       if (!db.getMeta('autoDownload:' + sessionDate)) {
         downloader.enqueueSession(sessionDate, { requestedBy: 'system' });

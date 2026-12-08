@@ -305,6 +305,11 @@ table.data tbody tr:hover{background:#f7f8fa}
           <div class="panel-body" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
             <button class="btn" id="overviewPublication" type="button">歌单状态：加载中</button>
             <button class="btn" id="overviewDownloads" type="button">下载任务：加载中</button>
+            <button class="btn primary" id="requestOpen" type="button">开启点歌</button>
+            <button class="btn" id="requestStop" type="button">停止点歌</button>
+            <button class="btn" id="requestAuto" type="button">恢复定时</button>
+            <button class="btn magenta" id="overviewSend" type="button">发送歌单</button>
+            <span class="muted tiny" id="manualModeInfo"></span>
             <span class="muted tiny" id="overviewNextOpen"></span>
           </div>
         </div>
@@ -833,6 +838,7 @@ table.data tbody tr:hover{background:#f7f8fa}
       $('statDownloads').textContent = (data.downloadCounts && (data.downloadCounts.waiting + data.downloadCounts.downloading)) || 0;
       var counts = data.downloadCounts || {};
       $('overviewPublication').textContent = '歌单：' + (data.published ? '已发布' : '未发布') + ' · ' + (data.playlistCount || 0) + ' 首';
+      $('manualModeInfo').textContent = data.manualUntil ? '手动控制至 ' + new Date(data.manualUntil).toLocaleString() + '，之后恢复定时' : '按定时运行';
       $('overviewDownloads').textContent = '下载：待处理 ' + ((counts.waiting || 0) + (counts.downloading || 0)) + ' · 失败 ' + (counts.failed || 0);
       $('overviewNextOpen').textContent = data.nextOpenAt ? '下次开放：' + new Date(data.nextOpenAt).toLocaleString() : '';
       setPhase(data.phase);
@@ -941,6 +947,24 @@ table.data tbody tr:hover{background:#f7f8fa}
     logout(false);
   };
   $('overviewPublication').onclick = function () { showPage('playlist'); };
+  async function setRequestMode(mode) {
+    try {
+      var result = await api('/api/admin/request-mode', { method: 'POST', body: { mode: mode } });
+      toast(result.manualUntil ? '已切换，下一排期边界恢复定时' : '已恢复定时', 'ok');
+      await loadOverview();
+    } catch (err) { toast(err.message, 'err'); }
+  }
+  $('requestOpen').onclick = function () { setRequestMode('open'); };
+  $('requestStop').onclick = function () { setRequestMode('closed'); };
+  $('requestAuto').onclick = function () { setRequestMode('auto'); };
+  $('overviewSend').onclick = async function () {
+    if (!await ask('发布当前服务日的播放列表到点歌端？', '发送歌单')) return;
+    try {
+      await api('/api/admin/publish', { method: 'POST', body: { date: state.sessionDate } });
+      toast('歌单已发布', 'ok');
+      await loadOverview();
+    } catch (err) { toast(err.message, 'err'); }
+  };
   $('overviewDownloads').onclick = function () { showPage('playlist'); document.getElementById('dlReload').focus(); };
   $('refreshBtn').onclick = function () {
     if (settingsSaving) { toast('设置正在保存，请稍候'); return; }

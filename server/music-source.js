@@ -14,6 +14,7 @@ const { getConfig } = require('./db');
 const { normalizeText } = require('./risk');
 
 const sources = ['netease', 'qq', 'kuwo', 'kugou', 'joox'];
+const searchSources = ['netease', 'qq', 'kuwo', 'kugou'];
 const MAX_AUDIO_BYTES = 40 * 1024 * 1024;
 
 const EXT_BY_TYPE = {
@@ -76,12 +77,25 @@ async function search(src, kw, fetcher = fetch) {
 /**
  * 多源并发搜索：单源失败不影响整体，结果按“歌名+歌手”去重。
  */
-async function searchAll(kw, { platforms = sources, limit = 20, fetcher = fetch } = {}) {
+function searchScore(kw, item) {
+  const query = normalizeText(kw);
+  const fields = [normalizeText(item.name), normalizeText(item.singer)];
+  const words = String(kw).trim().split(/\s+/).map(normalizeText).filter(Boolean);
+  if (!query) return 0;
+  const combined = fields.join('');
+  const exact = fields.some((field) => field === query) ? 100 : 0;
+  const contains = fields.some((field) => field.includes(query)) ? 60 : (combined.includes(query) ? 50 : 0);
+  const coverage = words.length ? words.filter((word) => combined.includes(word)).length / words.length : 0;
+  const chars = Array.from(query);
+  return exact + contains + coverage * 40 + chars.filter((char) => combined.includes(char)).length / chars.length * 20;
+}
+
+async function searchAll(kw, { platforms = searchSources, limit = 20, fetcher = fetch } = {}) {
   const list = platforms.filter((p) => sources.includes(p));
   const settled = await Promise.allSettled(list.map((src) => search(src, kw, fetcher)));
   const items = [];
   const errors = [];
-  const seen = new Set();
+  const seen = new Map();
   settled.forEach((result, index) => {
     const src = list[index];
     if (result.status === 'rejected') {
@@ -90,13 +104,19 @@ async function searchAll(kw, { platforms = sources, limit = 20, fetcher = fetch 
     }
     for (const item of result.value) {
       const key = `${normalizeText(item.singer)}|${normalizeText(item.name)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push(item);
-      if (items.length >= limit) break;
+      const existing = seen.get(key);
+      if (existing) {
+        existing.platforms.push(item.platform);
+        existing.alternatives.push({ platform: item.platform, id: item.id });
+        continue;
+      }
+      const merged = { ...item, platforms: [item.platform], alternatives: [] };
+      seen.set(key, merged);
+      items.push(merged);
     }
   });
-  return { items, errors };
+  items.sort((a, b) => searchScore(kw, b) - searchScore(kw, a));
+  return { items: items.slice(0, limit), errors };
 }
 
 function extFromResponse(response) {
@@ -257,6 +277,7 @@ async function switchSource({ name, singer, durationSec = 0, target, fetcher = f
 
 module.exports = {
   sources,
+  searchSources,
   MAX_AUDIO_BYTES,
   search,
   searchAll,

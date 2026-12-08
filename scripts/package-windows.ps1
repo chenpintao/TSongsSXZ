@@ -1,3 +1,7 @@
+param(
+    [string]$ServerIp = ''
+)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $go = if ($env:GO_EXE) { $env:GO_EXE } else { 'go' }
@@ -17,6 +21,13 @@ try {
     foreach ($name in @('package.json', 'package-lock.json', 'README.md', 'start.bat', 'start-music.bat', 'views', 'web', 'scripts')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app -Recurse
     }
+    if (-not $ServerIp) {
+        $ServerIp = Read-Host '请输入部署服务器 IP 或地址（如 192.168.1.50）'
+    }
+    if (-not $ServerIp) { throw '未填写服务器 IP，已取消打包' }
+    $origin = (& $node (Join-Path $root 'scripts/set-server-ip.js') $ServerIp --root $app --note).Trim()
+    if ($LASTEXITCODE -ne 0) { throw '设置部署服务器地址失败' }
+    Write-Host "Server address: $origin"
     New-Item -ItemType Directory -Path (Join-Path $app 'dependencies') -Force | Out-Null
     Copy-Item -LiteralPath $nodeDir -Destination (Join-Path $app 'dependencies') -Recurse
     New-Item -ItemType Directory -Path (Join-Path $app 'server') | Out-Null

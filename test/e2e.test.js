@@ -88,6 +88,21 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
     const session = await api('/api/session', { method: 'POST', body: identity });
     const user = { token: session.token, uid: 'E2E001' };
     const found = await api('/api/music/search?q=' + encodeURIComponent('晴天'), user);
+    const stopped = await api('/api/admin/request-mode', { ...admin, method: 'POST', body: { mode: 'closed' } });
+    assert.equal(stopped.phase, 'paused');
+    assert.ok(Date.parse(stopped.manualUntil) > Date.now());
+    assert.equal((await api('/api/status')).phase, 'paused');
+    const denied = await fetch(base + '/api/songs', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + user.token, 'X-TSongs-Enc': '1' },
+      body: JSON.stringify(seal({ song: found.items[0], target: '同学', blessing: '', grade: '高一' }, user.token, user.uid)),
+    });
+    assert.equal(denied.status, 403);
+    const opened = await api('/api/admin/request-mode', { ...admin, method: 'POST', body: { mode: 'open' } });
+    assert.equal(opened.phase, 'open');
+    assert.equal((await api('/api/status')).openNow, true);
+    const automatic = await api('/api/admin/request-mode', { ...admin, method: 'POST', body: { mode: 'auto' } });
+    assert.equal(automatic.manualUntil, '');
+    assert.equal(automatic.phase, 'open');
     const submitted = await api('/api/songs', { ...user, method: 'POST', body: { song: found.items[0], target: '同学', blessing: '', grade: '高一' } });
     assert.ok(submitted.id);
     const requests = await api('/api/admin/requests', admin);

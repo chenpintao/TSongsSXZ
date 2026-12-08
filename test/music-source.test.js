@@ -7,6 +7,21 @@ const direct = require('../server/music-direct');
 
 process.env.MUSIC_API_BASE_URL = 'http://127.0.0.1:8000/__nova__/api/music';
 
+test('aggregate searches four sources, ranks and merges same singer and title', async () => {
+  const called = [];
+  const result = await music.searchAll('周杰伦', { fetcher: async (url) => {
+    const src = url.searchParams.get('src');
+    called.push(src);
+    return Response.json({ ok: true, list: src === 'netease'
+      ? [{ id: '1', title: '别的歌', artist: '别的歌手' }, { id: '2', title: '晴天', artist: '周杰伦' }]
+      : [{ id: src, title: '晴天', artist: '周杰伦' }] });
+  } });
+  assert.deepEqual(called.sort(), ['kugou', 'kuwo', 'netease', 'qq']);
+  assert.equal(result.items[0].name, '晴天');
+  assert.equal(result.items[0].platforms.length, 4);
+  assert.equal(result.items.length, 2);
+});
+
 test('KuGou direct search uses the working HTTPS endpoint and maps results', async () => {
   const items = await direct.search('kugou', '晴天', async url => {
     assert.equal(url.hostname, 'mobiles.kugou.com');

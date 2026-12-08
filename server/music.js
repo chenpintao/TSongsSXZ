@@ -51,7 +51,7 @@ async function search(query, { platforms = null, all = false } = {}) {
   const cfg = getConfig();
   const target = all ? 'all' : (Array.isArray(platforms) && platforms.length ? platforms.join(',') : cfg.musicPlatform);
   const backend = require('./managed-music').connection() ? 'managed' : (cfg.managedMusicEnabled ? 'managed-offline' : (process.env.GO_MUSIC_API_BASE_URL || process.env.MUSIC_API_BASE_URL || 'direct'));
-  const key = `music:search:v3:${backend}:${target}:${normalizeText(v.q)}`;
+  const key = `music:search:v4:${backend}:${target}:${normalizeText(v.q)}`;
   const cached = cacheGet(key);
   if (cached) return { ok: true, items: cached, cached: true };
 
@@ -61,12 +61,8 @@ async function search(query, { platforms = null, all = false } = {}) {
     if (!all && (target === 'mock' || target === 'all')) {
       items = searchMock(v.q, 20);
     } else if (all) {
-      const list = remote.sources;
-      const [mockItems, remoteResult] = await Promise.all([
-        Promise.resolve(searchMock(v.q, 8)),
-        remote.searchAll(v.q, { platforms: list, limit: 40 }).catch((err) => ({ items: [], errors: [{ platform: 'all', error: err.message }] })),
-      ]);
-      items = [...mockItems, ...remoteResult.items];
+      const remoteResult = await remote.searchAll(v.q, { limit: 40 });
+      items = remoteResult.items;
       errors = remoteResult.errors;
     } else {
       items = await remote.search(target, v.q);
@@ -74,7 +70,7 @@ async function search(query, { platforms = null, all = false } = {}) {
   } catch {
     return { ok: false, status: 502, error: '音乐源暂不可用，请稍后再试' };
   }
-  cacheSet(key, items, 3 * 60 * 1000);
+  if (!errors.length) cacheSet(key, items, 3 * 60 * 1000);
   return { ok: true, items, errors, cached: false };
 }
 

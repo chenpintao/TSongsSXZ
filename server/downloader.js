@@ -51,7 +51,7 @@ function renderFilename(song, ext) {
   const cfg = getConfig();
   const template = String(cfg.downloadFilenameTemplate || '{name} - {artist}');
   const values = {
-    name: sanitizeSegment(song.name, '未命名'),
+    name: sanitizeSegment(song.name || song.songName, '未命名'),
     artist: sanitizeSegment(song.singer, '未知歌手'),
     singer: sanitizeSegment(song.singer, '未知歌手'),
     album: sanitizeSegment(song.album, ''),
@@ -158,10 +158,10 @@ async function saveSong(song, { signal, onProgress, tempPath } = {}) {
   return { path: finalPath, bytes, ext };
 }
 
-async function switchPlatform(task) {
-  const cfg = getConfig();
-  const candidates = remote.sources.filter((p) => p !== task.platform);
+async function switchPlatform(task, tried = new Set()) {
+  const candidates = remote.searchSources.filter((p) => p !== task.platform && !tried.has(p));
   for (const target of candidates) {
+    tried.add(target);
     const result = await remote.switchSource({
       name: task.songName, singer: task.singer, durationSec: task.extra?.durationSec || 0, target,
     }).catch(() => ({ ok: false }));
@@ -180,11 +180,12 @@ async function processTask(task) {
   running.set(task.id, controller);
   const tempPath = path.join(downloadDir(), `.part-${task.id}`);
   let current = task;
+  const tried = new Set([task.platform]);
   const retries = Math.max(0, Math.min(6, Number(cfg.downloadRetries ?? 3)));
   let lastError = null;
 
   try {
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    for (let attempt = 0; attempt <= retries + (task.platform === 'mock' ? 0 : remote.searchSources.length - 1); attempt += 1) {
       if (controller.signal.aborted) throw new Error('已取消');
       try {
         const result = await saveSong(
@@ -208,12 +209,12 @@ async function processTask(task) {
       } catch (err) {
         if (controller.signal.aborted) throw new Error('已取消');
         lastError = err;
-        // 第一次失败后尝试换源；之后仅退避重试。
-        if (attempt === 0 && current.platform !== 'mock') {
-          const switched = await switchPlatform(current).catch(() => null);
+        if (current.platform !== 'mock') {
+          const switched = await switchPlatform(current, tried).catch(() => null);
           if (switched) current = switched;
+          else if (attempt >= retries) break;
         }
-        if (attempt < retries) {
+        if (attempt < retries + remote.searchSources.length - 1) {
           await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
         }
       }
@@ -325,7 +326,7 @@ async function buildSessionZip(sessionDate) {
       try {
         let filePath = records.find((r) => r.songName === item.songName && r.singer === item.singer)?.path;
         if (!filePath || !fs.existsSync(filePath)) {
-          const saved = await saveSong({ ...item, sourceSongId: item.sourceSongId, id: item.sourceSongId }, {});
+          const saved = await saveSong({ ...item, name: item.songName, sourceSongId: item.sourceSongId, id: item.sourceSongId }, {});
           filePath = saved.path;
         }
         let name = path.basename(filePath);
