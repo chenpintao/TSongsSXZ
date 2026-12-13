@@ -29,7 +29,7 @@ Windows 也可使用 `start.bat` / `start-dev.bat`；服务启动后可打开 `w
 Windows x64 部署包可双击项目根目录的 `package-windows.bat` 并输入服务器地址，或使用 `powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -ServerIp 192.168.1.50` 生成在 `dist/`；指定地址会把包内 `web/song.html`、`views/song.html` 和 `web/admin.html` 的服务器地址改成实际部署地址，并在包根目录写入 `服务器地址.txt`。构建需要 npm、已初始化的音乐服务源码、Go 和源码内的 vendor 依赖（也可用 `GO_EXE` 指向 Go 可执行文件），以及 `dependencies/nodejs-win-x64/` 中的 x64 Node.js 运行时和许可证。包内含 Node.js、生产依赖、音乐服务源码与编译后的托管服务，不含 Go 编译器、本地数据或凭据；具体部署要求见包内 `DEPLOY-WINDOWS.md`。这是 ZIP 部署包，不是安装程序。
 
 初次初始化的管理密码默认是 `admin123`，也可通过 `ADMIN_PASSWORD` 设置。数据库创建后，修改密码请使用管理端的安全设置；重新设置环境变量不会覆盖已有认证记录。
-开发模式提供模拟身份，仅供本地测试；部署时关闭 `DEV_MODE` 并配置 WebView 身份桥接。
+普通浏览器首次打开点歌页时会生成并持久化本地 UID；清除浏览器数据或更换浏览器后会被识别为新用户。`DEV_MODE` 只提供测试用身份接口，生产环境应关闭。
 
 ## 环境变量
 
@@ -42,7 +42,7 @@ Windows x64 部署包可双击项目根目录的 `package-windows.bat` 并输入
 | `ADMIN_PASSWORD` | 首次初始化管理密码 |
 | `IDENTITY_SECRET` / `SESSION_SECRET` | 身份与会话签名密钥，部署时设置独立随机值 |
 | `ADMIN_TOKEN` | 可选的旧脚本管理凭据，默认不启用 |
-| `DEV_MODE` / `VERIFY_IDENTITY` | 开发模式默认关闭，身份校验默认开启 |
+| `DEV_MODE` / `VERIFY_IDENTITY` | `DEV_MODE` 默认关闭；普通浏览器使用本地 UID，`VERIFY_IDENTITY` 保留为旧身份签名兼容配置 |
 | `TRUST_PROXY` | 仅在可信反向代理后设为 `1` |
 | `TSONGS_DOWNLOAD_DIR` | 下载目录 |
 | `MUSIC_API_BASE_URL` | 可选兼容音乐接口 |
@@ -94,8 +94,7 @@ Windows x64 部署包可双击项目根目录的 `package-windows.bat` 并输入
 
 ## 音乐与下载
 
-默认 `mock` 曲库用于本地测试，输出占位音频；它不能证明真实平台下载可用。
-在线源包含网易云、QQ、酷我、酷狗和 JOOX，按管理端设置保存各源 cookie/token。
+默认聚合网易云、QQ 音乐、酷我和酷狗，搜索结果按规范化歌名与歌手合并；JOOX 保留为取流和备用来源。各源的 cookie/token 可在管理端配置。
 真实取流取决于上游接口、凭据和可用内容。预检失败允许提交，由管理员处理。
 
 下载模板默认 `{name} - {artist}`。队列持久保存状态，重启后恢复未完成任务；失败可重试、取消或删除。
@@ -128,7 +127,7 @@ npm.cmd run build:page
 ```
 
 入口使用共享 PAGE_KEY 校验服务端提供的版本与页面哈希签名，再校验页面内容；页面哈希不写死在入口中。密钥或入口校验逻辑改变时才需重新分发对应入口；热更新页面需通过管理端发布并保持两端密钥一致。
-浏览器代码面向 Chrome 99/WebView，实际设备兼容性仍需部署前验证。
+浏览器代码面向 Chrome 99 及兼容浏览器，实际设备兼容性仍需部署前验证。
 
 ## 服务更新
 
@@ -143,5 +142,5 @@ npm.cmd test
 ```
 
 测试包括加权抽歌、旧库迁移、跨夜服务日、加密传输、用户年级和通知已读记录、完整候选读取及隔离数据库的 API 端到端流程。
-端到端测试使用随机会话密钥和 mock 音乐，覆盖登录、加密点歌、发布、公告、黑名单、历史和下载入队。
+端到端测试使用随机会话密钥和真实平台格式的隔离元数据，覆盖登录、加密点歌、发布、公告、黑名单、历史和下载入队；音乐源聚合另由隔离的上游响应测试覆盖。
 4000 并发是性能目标，尚未通过低配置硬件压测验收；SQLite 写入和部分加密/压缩操作仍为同步调用。

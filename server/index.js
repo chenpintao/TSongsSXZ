@@ -97,6 +97,29 @@ function readView(name) {
   return fs.readFileSync(path.join(WEB_DIR, name), 'utf8');
 }
 
+// `build-page` historically stored the source page as version `v2`. After an
+// application upgrade that legacy row can otherwise replace the newer file on
+// every browser load. Keep explicitly published hot-update pages, but use the
+// current source when the legacy build no longer matches it.
+function currentSongPage() {
+  const html = readView('song.html');
+  return {
+    version: `file-${VERSION}`,
+    hash: hashPage(html),
+    html,
+  };
+}
+
+function activeSongPage() {
+  const page = db.activePage();
+  if (!page) return null;
+  if (String(page.version) === 'v2') {
+    const current = currentSongPage();
+    if (String(page.hash) !== current.hash) return null;
+  }
+  return page;
+}
+
 function activeManualMode(cfg, now) {
   return ['open', 'closed'].includes(cfg.manualMode) && Date.parse(cfg.manualUntil) > now.getTime() ? cfg.manualMode : '';
 }
@@ -430,7 +453,7 @@ app.post('/api/results/:submissionId/like', authUser, async (req, res) => {
 });
 
 app.get('/api/latest-page', (req, res) => {
-  const page = db.activePage();
+  const page = activeSongPage();
   if (page) {
     return res.json({
       ok: true, version: page.version, hash: page.hash,
@@ -438,10 +461,8 @@ app.get('/api/latest-page', (req, res) => {
     });
   }
   try {
-    const html = readView('song.html');
-    const version = `file-${VERSION}`;
-    const hash = hashPage(html);
-    return res.json({ ok: true, version, hash, sig: pageSignature(version, hash), html });
+    const current = currentSongPage();
+    return res.json({ ok: true, ...current, sig: pageSignature(current.version, current.hash) });
   } catch {
     return fail(res, 500, '页面尚未构建');
   }
@@ -461,15 +482,8 @@ app.get('/api/dev/identity', (req, res) => {
 app.post('/api/session', (req, res) => {
   const limit = sessionLimiter.take(clientIp(req));
   if (!limit.ok) return fail(res, 429, '会话请求过于频繁');
-  const { uid, name = '', deviceId = '', ts, sign } = req.body || {};
-  if (!uid || String(uid).length > 120) return fail(res, 400, '缺少身份信息');
-  if (FLAGS.verifyIdentity) {
-    const checked = auth.verifyIdentity({ uid, name, deviceId, ts, sign });
-    if (!checked.ok) {
-      db.log('anon', 'session.denied', checked.error, clientIp(req), req.headers['user-agent'] || '');
-      return fail(res, 403, checked.error);
-    }
-  }
+  const { uid, name = '', deviceId = '' } = req.body || {};
+  if (!uid || !/^[A-Za-z0-9._:-]{8,120}$/.test(String(uid))) return fail(res, 400, '浏览器身份无效');
   const user = db.ensureUser(uid, 80, 1);
   const token = auth.signUser({ uid, name, deviceId, uaHash: uaHash(req) });
   const cfg = db.getConfig();
@@ -487,7 +501,7 @@ app.post('/api/session', (req, res) => {
 app.get('/api/music/search', authUser, async (req, res) => {
   const limit = searchLimiter.take(`${req.user.uid}|${clientIp(req)}`);
   if (!limit.ok) return fail(res, 429, `搜索过于频繁，请 ${limit.retryAfter} 秒后再试`);
-  const all = db.getConfig().musicPlatform !== 'mock' || String(req.query.all || '') === '1';
+  const all = true;
   const result = await music.search(req.query.q, { all });
   if (!result.ok) return reply(req, res, result.status || 400, { error: result.error });
   return reply(req, res, 200, { items: result.items, errors: result.errors || [], cached: Boolean(result.cached) });
@@ -515,8 +529,8 @@ app.post('/api/songs', authUser, async (req, res) => {
   if (!['高一', '高二', '高三'].includes(grade)) return fail(res, 400, '请选择你的年级');
   const checked = risk.validateSubmission({ target: body.target, blessing: body.blessing, song });
   if (!checked.ok) return fail(res, 400, checked.error);
-  if (!MUSIC_PLATFORMS.includes(song.platform)) return fail(res, 400, '音乐源无效');
-  if (song.platform !== 'mock' && !/^[\w-]{1,180}$/.test(String(song.id))) return fail(res, 400, '歌曲编号无效');
+  if (!MUSIC_PLATFORMS.includes(song.platform) || song.platform === 'all') return fail(res, 400, '音乐源无效');
+  if (!/^[\w-]{1,180}$/.test(String(song.id))) return fail(res, 400, '歌曲编号无效');
   if (db.isBlacklisted(song.singer, song.name)) return fail(res, 400, '该歌曲已被拉黑，请选择其它歌曲');
 
   const uidHash = req.user.uidHash;
@@ -669,7 +683,6 @@ app.post('/api/admin/requests/:id/blacklist', authAdmin, (req, res) => {
   const item = db.getSubmission(Number(req.params.id));
   if (!item) return fail(res, 404, '记录不存在');
   const added = db.addBlacklist(item.singer, item.songName, 'admin');
-  db.updateSubmission(item.id, { adminRemoved: true });
   db.removeSelection(item.sessionDate, item.id);
   refreshPublication(item.sessionDate);
   db.log('admin', 'blacklist.add', JSON.stringify({ from: item.id, song: item.songName, singer: item.singer, existed: added.existed }), clientIp(req), req.headers['user-agent'] || '');
@@ -730,11 +743,13 @@ app.post('/api/admin/playlist/add', authAdmin, (req, res) => {
 app.delete('/api/admin/playlist/:id', authAdmin, (req, res) => {
   const item = db.getSubmission(Number(req.params.id));
   if (!item) return fail(res, 404, '记录不存在');
+  const blacklist = req.body?.blacklist === true || String(req.query.blacklist || '') === '1';
+  const added = blacklist ? db.addBlacklist(item.singer, item.songName, 'admin') : null;
   db.removeSelection(item.sessionDate, item.id);
   db.updateSubmission(item.id, { adminPicked: false });
   refreshPublication(item.sessionDate);
   db.log('admin', 'playlist.remove', String(item.id), clientIp(req), req.headers['user-agent'] || '');
-  return reply(req, res, 200, {});
+  return reply(req, res, 200, added ? { blacklistId: added.id, existed: added.existed } : {});
 });
 
 /** 按新规则补满池顺延，保留已有歌单的歌手、歌曲和年级约束。 */
@@ -756,7 +771,7 @@ app.post('/api/admin/playlist/:id/blacklist', authAdmin, (req, res) => {
   const item = db.getSubmission(Number(req.params.id));
   if (!item) return fail(res, 404, '记录不存在');
   const added = db.addBlacklist(item.singer, item.songName, 'admin');
-  db.updateSubmission(item.id, { adminRemoved: true, adminPicked: false });
+  db.updateSubmission(item.id, { adminPicked: false });
   db.removeSelection(item.sessionDate, item.id);
   const existing = db.listSelections(item.sessionDate);
   const replacement = drawReplacement(item.sessionDate, existing);
@@ -783,7 +798,8 @@ app.post('/api/admin/playlist/custom', authAdmin, (req, res) => {
   const sessionDate = String(req.body?.date || logicalDate(new Date(), cfg));
   const existing = db.listSelections(sessionDate);
   if (existing.length >= 50) return fail(res, 400, '播放列表过长');
-  const platform = MUSIC_PLATFORMS.includes(String(req.body?.platform)) ? String(req.body.platform) : 'mock';
+  const requestedPlatform = String(req.body?.platform || 'netease');
+  const platform = MUSIC_PLATFORMS.includes(requestedPlatform) && requestedPlatform !== 'all' ? requestedPlatform : 'netease';
   const adminUser = db.ensureUser('ADMIN');
   const submissionId = db.insertSubmission({
     sessionDate,
@@ -1260,7 +1276,7 @@ app.get('/api/admin/download/song/:id', authAdmin, async (req, res) => {
 app.get('/', (req, res) => res.redirect('/song.html'));
 
 app.get('/song.html', (req, res) => {
-  const page = db.activePage();
+  const page = activeSongPage();
   if (page) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     return res.send(page.html);

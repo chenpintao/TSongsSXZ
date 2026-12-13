@@ -14,7 +14,7 @@ function row(id, overrides = {}) {
     uid: `u${id}`,
     song_name: '晴天',
     singer: '周杰伦',
-    platform: 'mock',
+    platform: 'netease',
     duration_sec: 200,
     target: '同桌',
     blessing: '生日快乐，愿一切都好',

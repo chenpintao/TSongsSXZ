@@ -287,7 +287,7 @@ function migrateSubmissions(db) {
     const uid = String(row.uid || '');
     insert.run(
       row.id, row.date || '', hashUid(uid), encrypt(uid),
-      row.song_name || '', row.singer || '', row.platform || 'mock',
+      row.song_name || '', row.singer || '', row.platform || 'netease',
       row.source_song_id || '', row.duration_sec ?? 180,
       encrypt(row.target || ''), encrypt(row.blessing || ''),
       row.source || 'webview', row.credit ?? 80, row.src_credit ?? 1,

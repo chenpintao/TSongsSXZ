@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { validateSubmission, computeK, normalizeText, cpLen } = require('../server/risk');
 
-const song = { id: 'm001', name: '起风了', singer: '买辣椒也用券', platform: 'mock', durationSec: 325 };
+const song = { id: '186016', name: '晴天', singer: '周杰伦', platform: 'netease', durationSec: 269 };
 
 test('祝福语最多20字', () => {
   const r = validateSubmission({ target: '同学', blessing: '一'.repeat(21), song });

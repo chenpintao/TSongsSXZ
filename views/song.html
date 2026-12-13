@@ -2351,10 +2351,6 @@
     }
   }
 
-  function isInWebView() {
-    return !!(window.JsToJava && typeof window.JsToJava.getUserInfo === 'function');
-  }
-
   function normalizeIdentity(value) {
     var obj = value;
     if (typeof obj === 'string') {
@@ -2378,51 +2374,7 @@
   }
 
   function getIdentity() {
-    return new Promise(function (resolve, reject) {
-      var settled = false;
-      var timer = null;
-      function finish(value) {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        try { resolve(normalizeIdentity(value)); } catch (e) { reject(e); }
-      }
-      timer = setTimeout(function () {
-        if (settled) return;
-        settled = true;
-        if (state.devMode) return reject(new Error('身份获取超时'));
-        resolve(localIdentity());
-      }, 8000);
-
-      try {
-        if (window.TSongsBridge && typeof window.TSongsBridge.getIdentity === 'function') {
-          window.TSongsBridge.getIdentity(finish);
-          return;
-        }
-        if (window.WebViewJavascriptBridge && typeof window.WebViewJavascriptBridge.callHandler === 'function') {
-          window.WebViewJavascriptBridge.callHandler('getIdentity', {}, finish);
-          return;
-        }
-      } catch (e) {
-        settled = true;
-        if (timer) clearTimeout(timer);
-        reject(e);
-        return;
-      }
-
-      if (state.devMode) {
-        var query = new URLSearchParams(location.search);
-        var uid = query.get('uid') || 'DEV001';
-        plainFetch('/api/dev/identity?uid=' + encodeURIComponent(uid)).then(finish).catch(function (err) {
-          if (!settled) { settled = true; if (timer) clearTimeout(timer); reject(err); }
-        });
-        return;
-      }
-
-      settled = true;
-      if (timer) clearTimeout(timer);
-      resolve(localIdentity());
-    });
+    return Promise.resolve(localIdentity());
   }
 
   function setPhase(phase) {
@@ -2850,9 +2802,7 @@
         '<em class="track__artist">' + escapeHtml(song.singer || '未知歌手') +
         (song.album ? ' · ' + escapeHtml(song.album) : '') + '</em></span>' +
         '<span class="track__dur">' + formatDuration(song.durationSec) + '</span>' +
-        (blocked
-          ? '<span class="track__flag">禁播</span>'
-          : '<span class="track__tag">' + escapeHtml(song.platform || 'music') + '</span>') +
+         (blocked ? '<span class="track__flag">禁播</span>' : '') +
         '</button>';
     }).join('');
   }
@@ -2911,7 +2861,7 @@
       if (seq !== searchSeq) return;
       var items = Array.isArray(data.items) ? data.items : (Array.isArray(data.songs) ? data.songs : []);
       state.searchResults = items;
-      els.searchHint.textContent = data.errors && data.errors.length ? '部分音乐源不可用，展示可用结果' : '来源：' + (data.platform || (items[0] && items[0].platform) || '音乐源');
+       els.searchHint.textContent = data.errors && data.errors.length ? '部分音乐源暂不可用，已展示可用结果' : '已合并多个音乐源的结果';
       renderSearchResults();
     } catch (e) {
       if (seq !== searchSeq) return;

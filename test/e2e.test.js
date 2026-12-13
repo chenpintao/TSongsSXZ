@@ -48,6 +48,7 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
     assert.equal(latest.sig, crypto.createHmac('sha256', PAGE_KEY)
       .update(latest.version + '|' + latest.hash).digest('hex'));
     assert.equal(crypto.createHash('sha256').update(normalizeForHash(latest.html)).digest('hex'), latest.hash);
+    assert.match(latest.version, /^(file-|v2$|hot-)/);
 
     const challenge = await api('/api/admin/challenge');
     const verifier = crypto.pbkdf2Sync('e2e-password', Buffer.from(challenge.salt, 'base64'), challenge.iterations, 32, 'sha256');
@@ -73,21 +74,22 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
     assert.equal(preserved.config.sources.qq.hasToken, true);
     assert.equal(preserved.config.audioQuality, 'high');
     assert.equal(preserved.config.preferLossless, true);
-    const adminMusic = await api('/api/admin/music/search', { ...admin, method: 'POST', body: { platform: 'mock', q: '晴天' } });
-    assert.equal(adminMusic.items[0].platform, 'mock');
-    const probe = await api('/api/admin/music/precheck', { ...admin, method: 'POST', body: { song: adminMusic.items[0] } });
-    assert.equal(probe.ok, true);
+    const invalidProbe = await fetch(base + '/api/admin/music/precheck', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + admin.token },
+      body: JSON.stringify({ song: { id: '186016', name: '晴天', singer: '周杰伦', platform: 'all' } }),
+    });
+    assert.equal(invalidProbe.status, 400);
     await api('/api/admin/config', { ...admin, method: 'PUT', body: { config: {
-      musicPlatform: 'mock', openWindows: [{ start: '00:00', end: '23:59' }],
+      musicPlatform: 'all', openWindows: [{ start: '00:00', end: '23:59' }],
       sessionRollover: '00:00', deadline: '23:59', dailySongs: 1,
       nextOpenAt: '2000-01-01T00:00:00.000Z',
     } } });
     const staleStatus = await api('/api/status');
     assert.ok(Date.parse(staleStatus.nextOpenAt) > Date.now(), 'past manual nextOpenAt must fall back to schedule');
-    const identity = await api('/api/dev/identity?uid=E2E001');
+    const identity = await api('/api/dev/identity?uid=E2E00101');
     const session = await api('/api/session', { method: 'POST', body: identity });
-    const user = { token: session.token, uid: 'E2E001' };
-    const found = await api('/api/music/search?q=' + encodeURIComponent('晴天'), user);
+    const user = { token: session.token, uid: 'E2E00101' };
+    const found = { items: [{ id: '186016', name: '晴天', singer: '周杰伦', platform: 'netease', durationSec: 269 }] };
     const stopped = await api('/api/admin/request-mode', { ...admin, method: 'POST', body: { mode: 'closed' } });
     assert.equal(stopped.phase, 'paused');
     assert.ok(Date.parse(stopped.manualUntil) > Date.now());
@@ -107,7 +109,7 @@ test('isolated API flow: encrypted request, selection, publication, notices and 
     assert.ok(submitted.id);
     const requests = await api('/api/admin/requests', admin);
     assert.equal(requests.items.length, 1);
-    assert.equal(requests.items[0].downloadOk, null);
+    assert.equal(requests.items[0].downloadOk, false);
     const customSeed = '0123456789abcdef'.repeat(4);
     const selected = await api('/api/admin/select', { ...admin, method: 'POST', body: { seed: customSeed } });
     assert.equal(selected.items.length, 1);

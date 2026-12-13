@@ -7,7 +7,7 @@ const db = require('../server/db');
 test('pending download stays null and selection sees candidates beyond page 200', () => {
   for (let i = 0; i < 205; i++) {
     db.insertSubmission({ sessionDate: '2026-12-02', uidHash: 'hash-' + i, uid: 'student-' + i,
-      songName: 'Song ' + i, singer: 'Artist', platform: 'mock', downloadOk: null });
+      songName: 'Song ' + i, singer: 'Artist', platform: 'netease', downloadOk: null });
   }
   assert.equal(db.listSubmissions({ sessionDate: '2026-12-02', pageSize: 200 }).items.length, 200);
   const all = db.listSessionCandidates('2026-12-02');

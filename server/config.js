@@ -41,13 +41,11 @@ const FLAGS = {
   devMode: process.env.DEV_MODE === '1',
   verifyIdentity: process.env.VERIFY_IDENTITY !== '0',
   autoRestart: process.env.AUTO_RESTART === '1',
-  mockMusic: process.env.MUSIC_PROVIDER !== 'real',
 };
 
-const MUSIC_PLATFORMS = ['mock', 'netease', 'qq', 'kuwo', 'kugou', 'joox'];
+const MUSIC_PLATFORMS = ['all', 'netease', 'qq', 'kuwo', 'kugou', 'joox'];
 
 const EMPTY_SOURCES = {
-  mock: { cookie: '', token: '' },
   netease: { cookie: '', token: '' },
   qq: { cookie: '', token: '' },
   kuwo: { cookie: '', token: '' },
@@ -75,7 +73,7 @@ const DEFAULT_CONFIG = {
   manualUntil: '',
   showTarget: true,
   showBlessing: true,
-  musicPlatform: 'mock',
+  musicPlatform: 'all',
   allowSameSong: false,
   // 每天最终抽取的歌曲数量；管理员在设置中修改。
   dailySongs: 8,
@@ -85,7 +83,7 @@ const DEFAULT_CONFIG = {
   targetDurationSec: 1200,
   dailyLimit: 2,
   sources: EMPTY_SOURCES,
-  sourceCredit: { mock: 1, netease: 0.95, qq: 0.95, kuwo: 1, kugou: 1, joox: 1 },
+  sourceCredit: { netease: 0.95, qq: 0.95, kuwo: 1, kugou: 1, joox: 1 },
   updateEnabled: false,
   updateRepo: process.env.UPDATE_REPO || '',
   autoUpdate: false,

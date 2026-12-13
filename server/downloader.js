@@ -79,13 +79,6 @@ async function uniquePath(filename) {
   return path.join(dir, `${base}-${Date.now()}${ext}`);
 }
 
-function mockBuffer(song) {
-  if (String(song.sourceSongId || song.id).includes('BAD')) throw new Error('模拟下载失败');
-  const header = Buffer.from('ID3\x04\x00\x00\x00\x00\x00\x00TSongsSXZ mock audio', 'binary');
-  const frame = Buffer.alloc(4096, 0x00);
-  return Buffer.concat([header, frame]);
-}
-
 async function writeBuffer(filePath, buffer) {
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
   await fsp.writeFile(filePath, buffer);
@@ -123,15 +116,6 @@ async function saveSong(song, { signal, onProgress, tempPath } = {}) {
   const sourceSongId = String(song.sourceSongId || song.id || '');
   if (!sourceSongId) throw new Error('歌曲编号缺失');
   const temp = tempPath || path.join(downloadDir(), `.part-${crypto.randomBytes(8).toString('hex')}`);
-
-  if (platform === 'mock') {
-    const buffer = mockBuffer(song);
-    await writeBuffer(temp, buffer);
-    const finalPath = await uniquePath(renderFilename({ ...song, platform, sourceSongId }, 'mp3'));
-    await fsp.rename(temp, finalPath);
-    onProgress?.(buffer.length, buffer.length);
-    return { path: finalPath, bytes: buffer.length, ext: 'mp3' };
-  }
 
   let existing = 0;
   try { existing = (await fsp.stat(temp)).size; } catch { /* no partial */ }
@@ -185,7 +169,7 @@ async function processTask(task) {
   let lastError = null;
 
   try {
-    for (let attempt = 0; attempt <= retries + (task.platform === 'mock' ? 0 : remote.searchSources.length - 1); attempt += 1) {
+    for (let attempt = 0; attempt <= retries + remote.searchSources.length - 1; attempt += 1) {
       if (controller.signal.aborted) throw new Error('已取消');
       try {
         const result = await saveSong(
@@ -209,11 +193,9 @@ async function processTask(task) {
       } catch (err) {
         if (controller.signal.aborted) throw new Error('已取消');
         lastError = err;
-        if (current.platform !== 'mock') {
-          const switched = await switchPlatform(current, tried).catch(() => null);
-          if (switched) current = switched;
-          else if (attempt >= retries) break;
-        }
+        const switched = await switchPlatform(current, tried).catch(() => null);
+        if (switched) current = switched;
+        else if (attempt >= retries) break;
         if (attempt < retries + remote.searchSources.length - 1) {
           await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
         }
@@ -356,13 +338,6 @@ async function buildSessionZip(sessionDate) {
 async function streamSong(song, res) {
   const platform = song.platform || getConfig().musicPlatform;
   const sourceSongId = String(song.sourceSongId || song.id || '');
-  if (platform === 'mock') {
-    const buffer = mockBuffer(song);
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(renderFilename(song, 'mp3'))}`);
-    res.end(buffer);
-    return;
-  }
   const { response, ext } = await remote.openAudio(platform, sourceSongId, {});
   res.setHeader('Content-Type', 'audio/mpeg');
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(renderFilename(song, ext))}`);

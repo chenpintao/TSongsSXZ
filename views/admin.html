@@ -189,6 +189,14 @@ table.data tbody tr:hover{background:#f7f8fa}
 .week-days{display:flex;gap:3px;flex-wrap:wrap}
 .week-days label{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line2);padding:2px 5px;background:var(--panel);font-size:11px;cursor:pointer}
 .week-days input{accent-color:var(--blue)}
+.week-preview{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:12px}
+.week-preview-day{min-height:96px;padding:7px;border:1px solid var(--line2);background:var(--panel2)}
+.week-preview-day h4{margin:0 0 6px;font-size:11px;color:var(--muted);font-weight:600}
+.week-preview-slot{padding:4px 5px;margin-top:4px;border-left:3px solid var(--blue);background:var(--blue-soft);font:11px/1.35 var(--mono);overflow-wrap:anywhere}
+.week-preview-slot:nth-child(3n){border-left-color:var(--green);background:var(--green-soft)}
+.week-preview-slot:nth-child(4n){border-left-color:var(--amber);background:var(--amber-soft)}
+.week-preview-empty{color:var(--faint);font-size:11px}
+@media (max-width:760px){.week-preview{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* login */
 .login{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:16px;background:#dde2e9}
@@ -448,7 +456,8 @@ table.data tbody tr:hover{background:#f7f8fa}
             </div>
             <div class="field">
               <label>按星期设定开放时段（优先于上面的通用时段）</label>
-              <div id="weekRows"></div>
+               <div id="weekRows"></div>
+               <div id="weekPreview" class="week-preview" aria-label="一周开放时段预览"></div>
               <div class="toolbar" style="margin:6px 0 0">
                 <button class="btn sm" type="button" id="weekAdd">添加时段</button>
                 <span class="hint" style="margin:0">例如：勾选周一至周三，16:00–16:30。留空则使用通用时段。</span>
@@ -465,7 +474,7 @@ table.data tbody tr:hover{background:#f7f8fa}
 
         <div class="settings-section" id="set-rules">
           <div class="panel"><div class="panel-head"><h2>播放与展示</h2><span class="sub">PLAYBACK · DISPLAY</span></div><div class="panel-body">
-            <p class="settings-intro">设置默认搜索平台、抽选规则和点歌端展示效果。mock 仅用于测试。</p>
+            <p class="settings-intro">设置默认聚合搜索、抽选规则和点歌端展示效果。</p>
             <div class="field"><label for="cfgPlatform">默认音乐平台</label><select class="select" id="cfgPlatform"></select></div>
             <div class="settings-switches">
               <label class="check"><input type="checkbox" id="cfgAllowSame"> 允许同一首歌重复入选</label>
@@ -501,7 +510,7 @@ table.data tbody tr:hover{background:#f7f8fa}
           </div></div>
           <div class="panel"><div class="panel-head"><h2>音乐源检测</h2><span class="sub">SEARCH · AUDIO PROBE</span></div><div class="panel-body">
             <p class="settings-intro" id="musicBackendInfo"></p>
-            <p class="settings-intro">测试使用已保存的配置。搜索并逐首检测取流；检测只读取响应信息，不保证完整下载、音质或版权。mock 仅为测试占位音频。JOOX 直连需要服务端环境变量 JOOX_TOKEN。</p>
+            <p class="settings-intro">测试使用已保存的配置。搜索并逐首检测取流；检测只读取响应信息，不保证完整下载、音质或版权。JOOX 直连需要服务端环境变量 JOOX_TOKEN。</p>
             <div class="music-test-form">
               <div class="field"><label for="musicTestPlatform">测试平台</label><select class="select" id="musicTestPlatform"></select></div>
               <div class="field"><label for="musicTestQuery">歌名或歌手</label><input class="input" id="musicTestQuery" maxlength="30" value="晴天"></div>
@@ -1048,7 +1057,8 @@ table.data tbody tr:hover{background:#f7f8fa}
             '<td><div class="actions">' +
               '<button class="btn sm" data-pl-act="download" data-id="' + item.id + '">下载</button>' +
               '<button class="btn sm danger" data-pl-act="blacklist" data-id="' + item.id + '">拉黑补抽</button>' +
-              '<button class="btn sm" data-pl-act="remove" data-id="' + item.id + '">移出</button>' +
+               '<button class="btn sm" data-pl-act="remove" data-id="' + item.id + '">移出</button>' +
+               '<button class="btn sm danger" data-pl-act="remove-blacklist" data-id="' + item.id + '">移出并拉黑</button>' +
             '</div></td></tr>';
         }).join('');
       }
@@ -1065,6 +1075,10 @@ table.data tbody tr:hover{background:#f7f8fa}
         if (!await ask('把这首歌移出今日播放？', '移出播放列表')) return;
         await api('/api/admin/playlist/' + id, { method: 'DELETE' });
         toast('已移出播放列表', 'ok');
+      } else if (act === 'remove-blacklist') {
+        if (!await ask('把这首歌移出今日播放并加入黑名单？点歌记录仍会保留。', '移出并拉黑')) return;
+        await api('/api/admin/playlist/' + id + '?blacklist=1', { method: 'DELETE' });
+        toast('已移出并加入黑名单', 'ok');
       } else if (act === 'blacklist') {
         if (!await ask('把这首歌加入黑名单并自动补抽一首？补抽歌曲不带管理员标记。', '拉黑并补抽')) return;
         var result = await api('/api/admin/playlist/' + id + '/blacklist', { method: 'POST' });
@@ -1450,6 +1464,34 @@ table.data tbody tr:hover{background:#f7f8fa}
     return slots;
   }
 
+  function previewSlots() {
+    var rows = Array.prototype.slice.call($('weekRows').querySelectorAll('[data-week-row]'));
+    var days = [[], [], [], [], [], [], []];
+    rows.forEach(function (row) {
+      var start = row.querySelector('[data-week-start]').value.trim();
+      var end = row.querySelector('[data-week-end]').value.trim();
+      if (!validTime(start) || !validTime(end)) return;
+      Array.prototype.slice.call(row.querySelectorAll('[data-week-day]:checked')).forEach(function (input) {
+        days[Number(input.value) - 1].push(start + '–' + end);
+      });
+    });
+    if (!rows.length) {
+      var lines = $('cfgWindows').value.split(/\r?\n/).map(function (line) { return line.trim(); }).filter(Boolean);
+      days = days.map(function () { return lines.slice(); });
+    }
+    return days;
+  }
+
+  function renderWeekPreview() {
+    var days = previewSlots();
+    $('weekPreview').innerHTML = WEEK_LABELS.map(function (label, index) {
+      var slots = days[index];
+      return '<div class="week-preview-day"><h4>周' + label + '</h4>' +
+        (slots.length ? slots.map(function (slot) { return '<div class="week-preview-slot">' + esc(slot) + '</div>'; }).join('') : '<div class="week-preview-empty">未开放</div>') +
+        '</div>';
+    }).join('');
+  }
+
   function validTime(value) {
     var match = /^(\d{1,2}):(\d{2})$/.exec(value);
     return Boolean(match && Number(match[1]) < 24 && Number(match[2]) < 60);
@@ -1479,7 +1521,10 @@ table.data tbody tr:hover{background:#f7f8fa}
     testPlatform.innerHTML = state.sourcePlatforms.filter(function (p) { return p !== 'all'; }).map(function (p) {
       return '<option value="' + attr(p) + '">' + esc(p) + '</option>';
     }).join('');
-    testPlatform.value = previousPlatform || c.musicPlatform || 'mock';
+     var realPlatforms = state.sourcePlatforms.filter(function (p) { return p !== 'all'; });
+     testPlatform.value = previousPlatform && realPlatforms.indexOf(previousPlatform) >= 0
+       ? previousPlatform
+       : (realPlatforms.indexOf(c.musicPlatform) >= 0 ? c.musicPlatform : (realPlatforms[0] || 'netease'));
     $('musicBackendInfo').textContent = '当前后端：' + ({ managed: '本机托管 go-music-api', 'managed-offline': '本机托管服务未运行（不会自动切换直连）', direct: '直连搜索 / 第三方取流', 'go-music-api': 'go-music-api 环境变量上游', 'music-api': 'music-api 环境变量上游' }[state.musicBackend] || state.musicBackend) + '。默认平台在“播放规则”中保存；go-music-dl 仅作为下载备用。';
     setChecked('cfgAllowSame', c.allowSameSong);
     setChecked('cfgShowTarget', c.showTarget);
@@ -1491,6 +1536,7 @@ table.data tbody tr:hover{background:#f7f8fa}
     setValue('cfgDownloadDir', c.downloadDir || '');
     setChecked('cfgTouch', c.touchEffects !== false);
     renderWeekRows(c.weeklySchedule || []);
+    renderWeekPreview();
 
     $('cfgUpdateEnabled').checked = Boolean(c.updateEnabled);
     $('cfgAutoUpdate').checked = Boolean(c.autoUpdate);
@@ -1528,8 +1574,11 @@ table.data tbody tr:hover{background:#f7f8fa}
   };
   $('weekRows').addEventListener('click', function (event) {
     var del = event.target.closest('[data-week-del]');
-    if (del) del.closest('[data-week-row]').remove();
+     if (del) { del.closest('[data-week-row]').remove(); renderWeekPreview(); }
   });
+  $('weekRows').addEventListener('input', renderWeekPreview);
+  $('weekRows').addEventListener('change', renderWeekPreview);
+  $('cfgWindows').addEventListener('input', renderWeekPreview);
 
   $('saveSchedule').onclick = function () {
     if (!validTime($('cfgRollover').value.trim())) return invalidField('cfgRollover', '服务日滚动时刻请输入有效的 HH:MM');
@@ -1623,7 +1672,7 @@ table.data tbody tr:hover{background:#f7f8fa}
     result.textContent = '检测中…';
     try {
       var data = await api('/api/admin/music/precheck', { body: { song: { id: song.id, platform: song.platform } } });
-      result.textContent = data.ok ? (song.platform === 'mock' ? 'mock 占位音频' : '可取流 · ' + (data.ext || '音频') + (data.previewOnly ? ' · 可能仅试听' : '')) : (data.error || '无法取流');
+       result.textContent = data.ok ? ('可取流 · ' + (data.ext || '音频') + (data.previewOnly ? ' · 可能仅试听' : '')) : (data.error || '无法取流');
     } catch (err) { result.textContent = '检测失败：' + err.message; }
     finally { button.disabled = false; }
   });
